@@ -161,8 +161,11 @@ export function motionPoseSamples(doc, scene) {
     const period = extras?.wotbAttachmentRelayPeriod
     addTurretPoses(poses, driven, driver, clip, channels, cues, period)
     if (period) appendRelayPoses(poses, period, cues[0], clip.extras.wotbMotionClock, channels)
-    if (cues && exchange && !period && !restart) sampleExchange(poses, cues, channels, clip.extras.wotbMotionClock)
-    else if (cues) appendPoses(poses, cues, duration, playbackRate, channels)
+    if (cues) {
+      // The presence of a returning idle does not change unrelated timelines.
+      if (exchange && !period && !restart) sampleExchange(poses, cues, channels, clip.extras.wotbMotionClock)
+      appendPoses(poses, cues, duration, playbackRate, channels)
+    }
   }
   assert.equal(driven.size, driver ? Object.keys(driver.bindings).length : 0, 'Missing turret clip')
   return poses

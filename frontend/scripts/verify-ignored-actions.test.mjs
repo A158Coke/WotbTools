@@ -8,7 +8,7 @@ function fixture() {
     'act.delayVariation': 0, 'act.stopAfterNRepeats': -1, 'act.stopWhenEmpty': false,
     'act.userEventId': '', 'act.eventToTrigger': '' }
   const owner = { id: 7, name: 'owner', '##name': 'Entity',
-    components: { count: 1, a: { 'comp.typename': 'ActionComponent', '0000': command } } }
+    components: { count: 1, a: { 'comp.typename': 'ActionComponent', 'ac.actionCount': 1, '0000': command } } }
   const root = { id: 1, name: 'root', '##name': 'Entity', components: { count: 0 }, '#hierarchy': [owner] }
   const index = { scenes: { 'model.sc2.dvpl': { sceneData: 'scenes/model.sc2.json' } } }
   const files = { 'effects/index.json': index,
@@ -35,5 +35,32 @@ it('verifies missing particle names against the original owner and the declared 
     const sample = fixture()
     corrupt(sample)
     expect(() => verifyIgnoredActions(sample.proof, sample.read)).toThrow()
+  }
+})
+
+it('accounts for every sibling slot and component before dismissing an Added failure', () => {
+  const { proof, read, owner, command } = fixture()
+  const parts = owner.components
+  const dust = { name: 'dust', id: 9, '##name': 'Entity', components: { count: 1, p: { 'comp.typename': 'ParticleEffectComponent' } } }
+  owner['#hierarchy'] = [dust]
+  const starts = parts.a
+  starts['ac.actionCount'] = 2
+  const live = { ...command, 'act.entityName': 'dust', 'act.event': 2, 'act.userEventId': 'OnShoot' }
+  starts['0001'] = live
+  expect(verifyIgnoredActions(proof, read)).toHaveLength(1)
+  for (const row of [ { ...command, 'act.type': 99 }, { ...command, 'act.entityName': 'otherMissing' },
+    { ...live, 'act.entityName': 'root' }, { ...live, 'act.type': 6 }, { ...live, 'act.delayVariation': 1 },
+    { ...live, 'act.userEventId': '' }, { ...live, 'act.stopWhenEmpty': true }, { ...live, 'act.entityName': 'dust->gone' } ]) {
+    starts['0001'] = row
+    expect(() => verifyIgnoredActions(proof, read)).toThrow()
+  }
+  starts['0001'] = live
+  starts['ac.actionCount'] = 1
+  expect(() => verifyIgnoredActions(proof, read)).toThrow()
+  starts['ac.actionCount'] = 2
+  parts.count = 2
+  for (const kind of ['UnknownComponent', 'ActionComponent', 'ScenarioComponent']) {
+    parts.b = { 'comp.typename': kind }
+    expect(() => verifyIgnoredActions(proof, read)).toThrow()
   }
 })

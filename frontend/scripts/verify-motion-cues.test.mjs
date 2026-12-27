@@ -88,11 +88,16 @@ it('samples the idle from zero at its own activation deadline after a separate i
   scene.extras.wotbAttachmentMotion = {
     cue: [{ at: 0, repeats: 0 }, { at: 3, repeats: -1 }],
     intro: [{ at: 0, repeats: 1 }],
+    deferred: [{ at: 5.166666507720947, repeats: 1 }],
   }
   doc.json.animations.push({ ...clip, name: 'intro' })
-  scene.extras.wotbPreviewAnimations.push(1)
+  doc.json.nodes.push({ name: 'door' })
+  doc.json.animations.push({ ...clip, name: 'deferred', channels: [{ sampler: 0, target: { node: 1, path: 'translation' } }] })
+  scene.extras.wotbPreviewAnimations.push(1, 2)
   const rows = motionPoseSamples(doc, scene)
-  expect(rows).toHaveLength(6)
-  expect(rows.map(row => row.at)).toEqual([3, 4.25, 3 + 2.5 * .999, 0, 1.25, 2.5 * .999])
+  expect(rows.slice(0, 6).map(row => row.at)).toEqual([3, 4.25, 3 + 2.5 * .999, 0, 1.25, 2.5 * .999])
+  const later = rows.filter(row => row.expected[0][0] === 'door')
+  expect(later.map(row => row.at)).toEqual([5.166666507720947, 6.416666507720947, 7.664166507720948])
+  expect(later[1].expected[0][2]).toEqual([2.5, 0, 0])
   for (const i of [0, 3]) expect(rows[i].expected[0][2][0]).toBe(0)
 })
