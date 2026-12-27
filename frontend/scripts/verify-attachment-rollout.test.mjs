@@ -23,6 +23,22 @@ function sceneDoc() {
   }
 }
 
+it('rejects an incomplete second pass and relay cues belonging to a different scene', () => {
+  const doc = sceneDoc()
+  const scene = doc.scenes[0].extras
+  const pair = [{ at: 1.5, repeats: -1 }, { at: 20, repeats: -1 }]
+  scene.wotbAttachmentRelayPeriod = 18.5
+  scene.wotbAttachmentMotion = { same: pair }
+  expect(verifySceneBindings(doc, [0, 1]).clips).toBe(2)
+  for (const cues of [[pair[0]], [pair[0], { ...pair[1], at: 20.5 }], [pair[0], { ...pair[1], repeats: 1 }]]) {
+    scene.wotbAttachmentMotion = { same: cues }
+    expect(() => verifySceneBindings(doc, [0, 1])).toThrow('Invalid attachment relay')
+  }
+  scene.wotbAttachmentMotion = { same: pair }
+  doc.scenes[1].extras.wotbAttachmentRelayPeriod = 18.5
+  expect(() => verifySceneBindings(doc, [0, 1])).toThrow('Invalid attachment relay')
+})
+
 it('checks clock metadata against actual sampler endpoints and accepts legacy clips', () => {
   const doc = sceneDoc()
   doc.accessors = [{ max: [1] }]
@@ -287,6 +303,8 @@ it('verifies each shared preset declaration against the same source and counts p
   write(preview)
   expect(await verifyCamouflage(candidate)).toMatchObject({
     registrations: 2, partial: 2, support: { partial: 1, scenes: 2, particles: { rendered: 16, unsupported: 2 } },
+    limitations: [{ file: 'parts/next.glb', scene: 0, state: 'garage', source: 'body.sc2',
+      actionPartial: false, unboundChannels: 0, particles: { unsupported: 2 } }],
   })
   write({ ...preview, source: 'other.sc2' })
   await expect(verifyCamouflage(candidate)).rejects.toThrow('Invalid preset support source')
@@ -303,6 +321,15 @@ it('renders a consolidated preset once and includes browser-only limitations', a
     const result = await verifyCamouflage(candidate, true)
     expect(result.status).toBe(partial ? 'review' : 'verified')
     expect(render.mock.lastCall[0].map(sample => sample.state)).toEqual(['garage', 'battle'])
+  }
+})
+
+it('keeps a curve with no visible pixel contribution in review even after submission', async () => {
+  const { root, candidate } = fixture({ battle: { scene: 0 }, shoot: { scene: 1 } })
+  for (const changed of [0, 2]) {
+    render.mockResolvedValueOnce({ partial: 0, noDraw: [], missingRates: [], nested: [], paths: [], history: [],
+      rateBirths: [{ samples: 2, changed, births: 6 }] })
+    expect((await verifyRollout(root, candidate, true)).status).toBe(changed ? 'compatible' : 'review')
   }
 })
 

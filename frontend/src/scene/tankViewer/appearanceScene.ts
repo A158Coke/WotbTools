@@ -360,8 +360,11 @@ export function createAppearanceScene(deps: {
         let motion: Motion | null = null
         let fades: ReturnType<typeof setupCosmeticFades> | undefined
         let effects: ParticleEffects[] = []
-        const animations: { skeleton: ReturnType<typeof setupAttachmentAnimation>; effect: ParticleEffects | null }[] = []
-        let applyVisibility!: ReturnType<typeof setupCosmeticVisibility>
+        const animations: {
+          skeleton: ReturnType<typeof setupAttachmentAnimation>
+          effect: ParticleEffects | null
+          visibility: ReturnType<typeof setupCosmeticVisibility>
+        }[] = []
         let layer: Layer | null = null
         const rollback = () => {
           animations.forEach(({ skeleton }) => skeleton?.dispose())
@@ -381,9 +384,8 @@ export function createAppearanceScene(deps: {
           loaded.forEach(({ model, animations: clips }, index) => {
             const result = settled[index]
             const effect = result.status === 'fulfilled' ? result.value : null
-            animations.push({ skeleton: setupAttachmentAnimation(model, clips), effect })
+            animations.push({ skeleton: setupAttachmentAnimation(model, clips), effect, visibility: setupCosmeticVisibility(model) })
           })
-          applyVisibility = setupCosmeticVisibility(scene)
           if (!isCurrent()) { rollback(); return null }
           layer = sceneLayer(scene, inactive)
         } catch (error) { rollback(); throw error }
@@ -416,8 +418,8 @@ export function createAppearanceScene(deps: {
               }
             }
             fades?.update(now - begin)
-            applyVisibility(now - begin)
-            for (const { skeleton, effect } of animations) {
+            for (const { skeleton, effect, visibility } of animations) {
+              visibility(now - begin)
               skeleton?.update(now)
               effect?.update(now, skeleton?.sample)
             }

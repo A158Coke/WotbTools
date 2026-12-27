@@ -1,4 +1,5 @@
 import type { Object3D } from 'three'
+import { relaySeconds, validRelayPeriod } from '../motionClock.js'
 import { visibilityActions } from '../motionTimeline.js'
 import type { ReplayAction } from '../playback/replayActions.js'
 
@@ -16,5 +17,7 @@ export function setupCosmeticVisibility(root: Object3D, rigVisible?: (node: Obje
   })
   const apply = visibilityActions(initial, events, rigVisible)
   apply(0)
-  return apply
+  const { wotbAttachmentRelayPeriod: period, wotbAttachmentMotion: schedule } = root.userData
+  if (!validRelayPeriod(period, schedule)) return apply
+  return (seconds: number) => apply(relaySeconds(seconds, period))
 }

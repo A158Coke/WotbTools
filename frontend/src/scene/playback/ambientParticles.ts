@@ -11,7 +11,7 @@ import { matchesMapVariant } from '../variantFilter.js'
 import type { AlphaSegments } from './attachmentAlphaCurve.js'
 import type { ParsedGltf } from '../sceneryAssembly.js'
 import type { ParticleBlend } from './particleBlending.js'
-import { particlesEntry, type Pair, type Vec3, type Wind } from './ambientParticleSchema.js'
+import { MAX_EMITTER_INSTANCES, particlesEntry, type Pair, type Vec3, type Wind } from './ambientParticleSchema.js'
 
 // Particle layers use the replay clock, per-particle hashes for client RNG
 // draws, and fixed 1/60 s wind integration for deterministic seeking.
@@ -35,6 +35,8 @@ export interface AmbientParticles {
   velocityDirection?: 'radial' | 'horizontal'
   count: number
   countVariation: number
+  countSegments?: AlphaSegments
+  countVariationSegments?: AlphaSegments
   life: number
   lifeVariation: number
   radius: number
@@ -114,7 +116,6 @@ export interface AmbientParticles {
 }
 
 // Cap buffer memory and draw work before allocating any emitter data.
-const MAX_EMITTER_INSTANCES = 8192
 const MAX_SCENE_INSTANCES = 65536
 
 // Client rate jitter: every 1 s emission window spawns number + rnd ×
@@ -131,11 +132,15 @@ function windowInstances(p: AmbientParticles, window: number): number {
   return Math.max(1, Math.round(p.count + p.countVariation * hash(window)))
 }
 
+function explicitBirths(p: AmbientParticles) {
+  return p.mapSingleCycle || p.countSegments !== undefined
+}
+
 export function particleInstanceCount(p: AmbientParticles, limit = MAX_EMITTER_INSTANCES): number {
   if (p.parentBurst) return planBurst(p, limit)?.length ?? limit + 1
   if (p.nestedSource) return makeNestedBirths(p, mapBurstBirths, limit)?.length ?? limit + 1
   if (p.layerLoop) return mapParticleLoopBirths(p.birthWindow!, p.layerLoop, p.count, p.countVariation, limit, hash)?.length ?? limit + 1
-  if (p.mapSingleCycle) return mapBurstBirths(p, limit)?.length ?? limit + 1
+  if (explicitBirths(p)) return mapBurstBirths(p, limit)?.length ?? limit + 1
   if (p.spawnWindow) return Math.floor(p.count * (p.spawnWindow[1] - p.spawnWindow[0]))
   if (p.birthWindow || !p.countVariation) return Math.max(1, Math.ceil(p.count * (p.life + p.lifeVariation)))
   const windows = particleWindows(p)
@@ -149,7 +154,7 @@ export function particleInstanceCount(p: AmbientParticles, limit = MAX_EMITTER_I
 }
 
 export function particleCycle(p: AmbientParticles, instances: number): number {
-  if (p.spawnWindow || p.distanceRate) return p.duration
+  if (p.spawnWindow || p.distanceRate || p.countSegments) return p.duration
   if (p.countVariation && !p.birthWindow) return particleWindows(p)
   return instances / p.count
 }
@@ -160,7 +165,7 @@ export function buildParticleGeometry(p: AmbientParticles, initial?: Float32Arra
   const socketSteps: number[] | undefined = p.socketStepPoses && []
   const burstBirths = p.layerLoop
     ? mapParticleLoopBirths(p.birthWindow!, p.layerLoop, p.count, p.countVariation, MAX_EMITTER_INSTANCES, hash)
-    : initial ?? (p.mapSingleCycle && !p.nestedSource && !p.parentBurst ? mapBurstBirths(p, MAX_EMITTER_INSTANCES, socketSteps) : null)
+    : initial ?? (explicitBirths(p) && !p.nestedSource && !p.parentBurst ? mapBurstBirths(p, MAX_EMITTER_INSTANCES, socketSteps) : null)
   const instances = planned?.length ?? childBirths?.length ?? burstBirths?.length ?? particleInstanceCount(p)
   if (!Number.isSafeInteger(instances) || instances <= 0 || instances > MAX_EMITTER_INSTANCES) {
     throw new RangeError('Ambient particle emitter instance budget exceeded')
@@ -313,7 +318,7 @@ export interface AmbientParticleBuildOptions {
 
 function mapForceCycle(entry: AmbientParticles, mapParticles: boolean): number | undefined {
   if (entry.forceCycle !== undefined) return entry.forceCycle
-  const steady = mapParticles && !entry.mapSingleCycle && !entry.layerLoop
+  const steady = mapParticles && !explicitBirths(entry) && !entry.layerLoop
     && !!(entry.frequencyWinds?.length || entry.constantForces?.length || entry.simpleForce)
   return steady ? entry.duration : undefined
 }
@@ -425,7 +430,7 @@ export async function buildAmbientParticles(
           material.userData.destructibleId = entry.destructibleId
           material.uniforms.uTime.value = -1
         }
-        if (entry.mapSingleCycle && entry.birthWindow) {
+        if (explicitBirths(entry) && entry.birthWindow) {
           material.userData.mapSoftDepthEnd = entry.birthWindow[1] + (entry.parentBurst?.parents.at(-1)?.at ?? entry.nestedSource?.source.birthWindow[1] ?? 0) + entry.life + entry.lifeVariation
         }
         const mesh = new THREE.Mesh(geometry, material)

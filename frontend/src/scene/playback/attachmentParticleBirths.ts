@@ -51,13 +51,33 @@ function distanceBirths(path: Vec3[], rate: number, limit: number) {
   return times
 }
 
+// Each client step first advances the layer clock, then samples both
+// rates. A cubic can undershoot zero. Remove the signed integer part
+// even when no particles are emitted, keeping the signed remainder.
+function curvedBirths(rate: AlphaSegments, variation: AlphaSegments, end: number, limit: number) {
+  const last = completedTicks(end)
+  if (!Number.isSafeInteger(last) || last > particleHz * 1024) return null
+  const births: number[] = []
+  let remainder = 0
+  for (let tick = 1; tick <= last; tick++) {
+    const t = tick / particleHz
+    remainder += (curveValue(rate, t) + curveValue(variation, t) * hash(tick - 1)) / particleHz
+    const count = Math.trunc(remainder)
+    if (!Number.isSafeInteger(count) || births.length + count > limit) return null
+    remainder -= count
+    for (let i = 0; i < count; i++) births.push(t)
+  }
+  return births
+}
+
 /** The archive omits the global RNG state. Integrate the authored rate on
  * deterministic 60 Hz steps so a finite burst can be sought in either direction. */
 export function mapBurstBirths(p: Pick<AmbientParticles, 'birthWindow' | 'count' | 'countVariation' | 'singleParticle'>
-  & Partial<Pick<AmbientParticles, 'singleReplenish' | 'life' | 'parentPath' | 'distanceRate'>>,
+  & Partial<Pick<AmbientParticles, 'singleReplenish' | 'life' | 'parentPath' | 'distanceRate' | 'countSegments' | 'countVariationSegments'>>,
   limit: number, birthSteps?: number[]): number[] | null {
   if (p.parentPath && p.distanceRate) return distanceBirths(p.parentPath, p.distanceRate, limit)
   const [start, end] = p.birthWindow!
+  if (p.countSegments && p.countVariationSegments) return curvedBirths(p.countSegments, p.countVariationSegments, end, limit)
   if (p.singleParticle) return singleBirths(p, start, end, limit)
   if (Math.floor(p.count * (end - start)) > limit) return null
   const births: number[] = []

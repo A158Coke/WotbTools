@@ -109,7 +109,7 @@ function compare(before, after) {
 
 async function inspectPackage(files, readFile) {
   const io = new NodeIO()
-  const verified = { bytes: 0, ...sceneReport() }
+  const verified = { bytes: 0, limitations: [], ...sceneReport() }
   const samples = []
   for (const [file, references] of files) {
     const bytes = readFile(file)
@@ -119,7 +119,7 @@ async function inspectPackage(files, readFile) {
       const result = verifySceneBindings(json, references.keys())
       for (const [scene, { part, state }] of references) {
         const selected = json.scenes[scene ?? json.scene ?? 0]
-        collectSupport(verified.support, selected.extras?.wotbPreviewSupport, part, state)
+        recordSupport(verified, selected.extras?.wotbPreviewSupport, part, state, file, scene ?? json.scene ?? 0)
         samples.push({ file, scene, part, state, clips: selected.extras?.wotbPreviewAnimations,
           motionPoses: motionPoseSamples(doc, selected) })
       }
@@ -249,7 +249,7 @@ export async function verifyRollout(baseline, candidate, browser = false) {
 
 function missingDraws(result) {
   return result && (result.noDraw.length || result.missingRates.length || result.missingLayers?.length
-    || [...result.nested, ...result.paths].some(row => !(row.samples > 0 && row.changed === row.samples))
+    || [...result.nested, ...result.paths, ...(result.rateBirths ?? [])].some(row => !(row.samples > 0 && row.changed === row.samples))
     || [...(result.meshBirths ?? []), ...(result.spriteBirths ?? [])].some(row => !row.checks
       || row.layerChecks?.length !== row.layers || row.layerChecks?.some(count => !count))
     || result.history.some(row => !row.indices))
@@ -289,7 +289,7 @@ function presetFiles(index, report) {
 
 export async function verifyCamouflage(candidate, browser = false) {
   const pack = openPreviewPackage(candidate)
-  const report = { registrations: 0, failed: [], partial: 0, files: 0, ...sceneReport() }
+  const report = { registrations: 0, failed: [], partial: 0, files: 0, limitations: [], ...sceneReport() }
   const files = presetFiles(JSON.parse(pack.verified('index.json')), report)
   report.files = files.size
   const samples = await inspectPresets(files, pack, report)
@@ -300,6 +300,16 @@ export async function verifyCamouflage(candidate, browser = false) {
   const limited = report.partial || report.support.partial || report.failed.length || report.motion.unboundChannels || report.motion.unboundOwners
     || report.rendering?.partial || missingDraws(report.rendering)
   return { status: limited ? 'review' : 'verified', ...report }
+}
+
+// Keep one record per binary scene, including every overlapping cause.
+// Aggregate counts alone cannot tell which state still blocks a rollout.
+function recordSupport(report, support, part, state, file, scene) {
+  collectSupport(report.support, support, part, state)
+  if (!support?.partial) return
+  const { source, actionPartial, unboundChannels, particles } = support
+  const limits = Object.entries(particles).filter(([name, n]) => n > 0 && !name.startsWith('rendered'))
+  report.limitations.push({ file, scene, state, source, actionPartial, unboundChannels, particles: Object.fromEntries(limits) })
 }
 
 function verifyPresetSupport({ preset, row, extras, support, key, tank, state }) {
@@ -327,7 +337,7 @@ async function inspectPresets(files, pack, report) {
         verifyPresetSupport({ preset, row, extras, support, key, tank, state })
         if (seen.has(row.scene)) continue
         seen.add(row.scene)
-        collectSupport(report.support, support, preset, state)
+        recordSupport(report, support, preset, state, file, row.scene)
         samples.push({ file, scene: row.scene, state, preset, motionPoses: motionPoseSamples(doc, json.scenes[row.scene]) })
       }
     }

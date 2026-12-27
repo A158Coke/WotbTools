@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { validMotionClock, validMotionCue } from '../motionClock.js'
+import { relaySeconds, validMotionClock, validMotionCue, validRelayPeriod } from '../motionClock.js'
 import { bindMotionClip } from '../motionTimeline.js'
 import type { MotionCue } from '../motionTimeline.js'
 
@@ -90,7 +90,9 @@ diffuseColor.a *= pow(wotbAngle, wotbAngleBlend.w);
 }
 
 export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.AnimationClip[]): RestartableMotion | null {
-  let partial = false
+  const { wotbAttachmentRelayPeriod: period, wotbAttachmentMotion: previewMotion } = model.userData
+  const relay = validRelayPeriod(period, previewMotion) ? period : null
+  let partial = period !== undefined && (relay === null || !clips.length)
   const playable = clips.flatMap(clip => {
     const clock = clip.userData?.wotbMotionClock
     if (clock !== undefined && !validMotionClock(clock, clip.duration)) {
@@ -109,7 +111,6 @@ export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.Ani
   })
   if (!playable.length && !partial) return null
   const mixer = new THREE.AnimationMixer(model)
-  const previewMotion = model.userData.wotbAttachmentMotion
   const scheduled = previewMotion && typeof previewMotion === 'object' && !Array.isArray(previewMotion)
   const once = new Set<string>(Array.isArray(model.userData.wotbAttachmentOnce) ? model.userData.wotbAttachmentOnce : [])
   const samples = playable.map(({ clip, clock }) => {
@@ -123,6 +124,7 @@ export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.Ani
         cues = []
       }
     } else {
+      if (relay !== null) partial = true
       // Unscheduled clips in a cue-based export loop from the start. Older
       // exports instead identify one-shot clips by name.
       cues = [{ at: 0, repeats: !scheduled && once.has(clip.name) ? 1 : -1 }]
@@ -136,7 +138,7 @@ export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.Ani
   let begin: number | undefined
   function sample(elapsed: number) {
     const seconds = loopStart !== null && elapsed >= duration
-      ? loopStart + (elapsed - duration) % (duration - loopStart) : elapsed
+      ? loopStart + (elapsed - duration) % (duration - loopStart) : relaySeconds(elapsed, relay)
     for (const apply of samples) apply(seconds)
     mixer.update(0)
   }

@@ -45,3 +45,25 @@ export function motionSeconds(time: number, cue: MotionCue, clock: MotionClock, 
   const frame = offset + (time - cue.at) * clock.playbackRate
   return cue.repeats === 1 ? Math.min(frame, clock.duration) : frame % clock.duration
 }
+
+export function validRelayPeriod(period: unknown, schedule: unknown): period is number {
+  if (typeof period !== 'number' || !(period > 0) || !Number.isFinite(2 * period)
+      || !schedule || typeof schedule !== 'object' || Array.isArray(schedule)) return false
+  const tracks = Object.values(schedule)
+  return tracks.length > 0 && tracks.every(track => {
+    if (!Array.isArray(track) || track.length !== 2) return false
+    const [first, next] = track
+    return validMotionCue(first) && validMotionCue(next)
+      && first.at < period && next.at === period + first.at && next.at < 2 * period
+      && first.repeats !== 0 && first.repeats === next.repeats
+  })
+}
+
+// A relay repeats the second pass. Nested switches activated only on Added
+// must not rewind to their initial selection on every subsequent cycle.
+export function relaySeconds(elapsed: number, period: number | null) {
+  if (period === null || elapsed < 2 * period) return elapsed
+  // At an exact repeat, e.g. 5 * 0.1, % can land just before the boundary.
+  const boundary = Math.round(elapsed / period) * period
+  return (elapsed < boundary ? 2 * period : period) + (elapsed - boundary)
+}

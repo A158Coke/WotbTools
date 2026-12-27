@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { expect, it } from 'vitest'
+import { relaySeconds } from './motionClock.js'
 import { fragments } from './__tests__/motionEvidence.json'
 import { judgePenetration } from './agentData.js'
 import { penetrationChance } from './armorInspectorChance.js'
@@ -112,4 +113,56 @@ it('isolates shared clips, visual branches and a same-named armor plate across s
   b.motion.dispose()
   plate.geometry.dispose()
   plate.material.dispose()
+})
+
+it('maps a non-binary relay period at, before and after a later restart', () => {
+  for (const [period, n] of [[.1, 5], [.3, 3], [.7, 7], [18.5, 4]]) {
+    const t = period * n
+    const step = 2 ** (Math.floor(Math.log2(t)) - 52)
+    expect(relaySeconds(t, period)).toBe(period)
+    expect(relaySeconds(t - step, period)).toBeGreaterThan(1.9 * period)
+    expect(relaySeconds(t + step, period)).toBeGreaterThan(period)
+    expect(relaySeconds(t, null)).toBe(t)
+  }
+})
+
+it('repeats a closed relay without resetting an Added-only branch or a neighbouring model', () => {
+  const clip = translation(8)
+  function instance(period?: number) {
+    const { scene, joint } = jointScene()
+    const child = new THREE.Group()
+    child.userData.wotbAttachmentVisibility = [[0, false], [1.05, true]]
+    joint.add(child)
+    joint.userData.wotbAttachmentVisibility = [[0, true], [1.5, false], [18.5, true], [20, false]]
+    scene.userData.wotbAttachmentMotion = { motion: [{ at: 0, repeats: -1 }, { at: 18.5, repeats: -1 }] }
+    scene.userData.wotbAttachmentRelayPeriod = period
+    const visibility = setupCosmeticVisibility(scene)
+    const motion = setupAttachmentAnimation(scene, [clip])!
+    motion.update(0)
+    return { joint, child, motion, show(t: number) { motion.update(t); visibility(t) } }
+  }
+  const loop = instance(18.5)
+  const other = instance()
+  expect(loop.motion.partial).toBe(false)
+  for (const t of [0, 1.05, 1.5, 18.5, 20, 37 - 2 ** -47, 37, 37.5, 38.5, 74, 74.5, 37, 18.5, 0]) {
+    loop.show(t)
+    other.show(t)
+    const phase = t % 18.5
+    expect(loop.joint.visible).toBe(phase < 1.5)
+    expect(loop.joint.position.x).toBeCloseTo((phase % 8) / 8)
+    expect(loop.child.visible).toBe(t >= 1.05)
+    if (t >= 37) {
+      expect(other.joint.visible).toBe(false)
+      expect(other.joint.position.x).toBeCloseTo(((t - 18.5) % 8) / 8)
+    }
+  }
+  for (const bad of [0, -1, NaN, Infinity, 17]) {
+    const view = instance(bad)
+    expect(view.motion.partial).toBe(true)
+    view.show(37)
+    expect(view.joint.visible).toBe(false)
+    view.motion.dispose()
+  }
+  loop.motion.dispose()
+  other.motion.dispose()
 })
