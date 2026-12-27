@@ -7,9 +7,9 @@ vi.mock('../assetProvider.js', () => ({ assetProvider: { bytes: asset.bytes, url
 vi.mock('./playbackGltf.js', () => ({ parsePlaybackGltf: asset.parse }))
 vi.mock('./ambientParticles.js', () => ({ buildAmbientParticles: asset.build }))
 
-function preparedScene() {
+function preparedScene(end = 1) {
   const scene = new THREE.Group()
-  scene.userData = { gunEffectEnd: 1, gunEffectComplete: true, ambientParticles: [{}] }
+  scene.userData = { gunEffectEnd: end, gunEffectComplete: true, ambientParticles: [{}] }
   const material = new THREE.ShaderMaterial({ uniforms: { uTime: { value: 0 } } })
   const group = new THREE.Group()
   group.add(new THREE.Mesh(new THREE.BufferGeometry(), material))
@@ -64,7 +64,7 @@ it('discards a preset finishing after its replay session was disposed', async ()
   finish()
   await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce())
   expect(ready).not.toHaveBeenCalled()
-  expect(fx.canSpawn('stale.glb', .5)).toBe(false)
+  expect(fx.canSpawn('stale.glb', 0, .5)).toBe(false)
 })
 
 it('disposes gltf.scene on invalid gunEffectEnd and allows retrying later', async () => {
@@ -91,7 +91,7 @@ it('disposes gltf.scene on invalid gunEffectEnd and allows retrying later', asyn
   const ready2 = vi.fn()
   fx.prepare('retry.glb', ready2)
   await vi.waitFor(() => expect(ready2).toHaveBeenCalledOnce())
-  expect(fx.canSpawn('retry.glb', 0.2)).toBe(true)
+  expect(fx.canSpawn('retry.glb', 0, 0.2)).toBe(true)
   fx.dispose()
 })
 
@@ -153,5 +153,68 @@ it('notifies all queued callbacks for concurrent prepares and retries after fetc
     expect(cbA).toHaveBeenCalledOnce()
     expect(cbB).toHaveBeenCalledOnce()
   })
+  fx.dispose()
+})
+
+it('keeps the new session preset when the old parse of the same path rejects late', async () => {
+  asset.bytes.mockReset().mockResolvedValue(new Uint8Array(1))
+  let reject!: (error: Error) => void
+  asset.parse.mockReset().mockReturnValueOnce(new Promise((_, fail) => { reject = fail }))
+  const fx = createAuthoredMuzzle(() => new THREE.Scene(), vi.fn())
+  const stale = vi.fn()
+  fx.prepare('shared.glb', stale)
+  await vi.waitFor(() => expect(asset.parse).toHaveBeenCalledOnce())
+  fx.dispose()
+  const { material } = preparedScene()
+  const dispose = vi.spyOn(material, 'dispose')
+  const ready = vi.fn()
+  fx.prepare('shared.glb', ready)
+  await vi.waitFor(() => expect(ready).toHaveBeenCalledOnce())
+  reject(new Error('late cancellation'))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(stale).not.toHaveBeenCalled()
+  expect(fx.maxDuration()).toBe(1)
+  expect(fx.canSpawn('shared.glb', 0, .2)).toBe(true)
+  fx.prepare('shared.glb', ready)
+  expect(ready).toHaveBeenCalledTimes(2)
+  expect(asset.bytes).toHaveBeenCalledTimes(2)
+  expect(dispose).not.toHaveBeenCalled()
+  fx.dispose()
+  expect(dispose).toHaveBeenCalledOnce()
+})
+
+it('keeps a committed preset and notifies other owners when a restore callback throws', async () => {
+  asset.bytes.mockReset().mockResolvedValue(new Uint8Array(1))
+  const { material } = preparedScene()
+  const dispose = vi.spyOn(material, 'dispose')
+  const invalidate = vi.fn()
+  const fx = createAuthoredMuzzle(() => new THREE.Scene(), invalidate)
+  const ready = vi.fn()
+  fx.prepare('restore.glb', () => { throw new Error('detached owner') })
+  fx.prepare('restore.glb', ready)
+  await vi.waitFor(() => expect(asset.bytes).toHaveBeenCalledOnce())
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(ready).toHaveBeenCalledOnce()
+  expect(invalidate).toHaveBeenCalledOnce()
+  expect(fx.canSpawn('restore.glb', 0, .1)).toBe(true)
+  fx.dispose()
+  expect(dispose).toHaveBeenCalledOnce()
+})
+
+it('retires a short preset at the same absolute deadline on playback and restore', async () => {
+  asset.bytes.mockReset().mockResolvedValue(new Uint8Array(1))
+  preparedScene(.15)
+  const fx = createAuthoredMuzzle(() => new THREE.Scene(), vi.fn())
+  const ready = vi.fn()
+  fx.prepare('short.glb', ready)
+  await vi.waitFor(() => expect(ready).toHaveBeenCalledOnce())
+  const start = 3, end = start + .15
+  const spawn = (time: number) => fx.spawn('short.glb', 1, start, time, new THREE.Vector3(), new THREE.Vector3(0, 0, 1))
+  expect(spawn(end - 2 ** -51)).toBe(true)
+  fx.update(end)
+  expect(fx.root.children).toHaveLength(0)
+  expect(fx.canSpawn('short.glb', start, end)).toBe(false)
+  expect(spawn(end)).toBe(false)
+  expect(spawn(start)).toBe(true)
   fx.dispose()
 })

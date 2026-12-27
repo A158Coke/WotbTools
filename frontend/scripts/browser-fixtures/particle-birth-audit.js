@@ -39,7 +39,7 @@ function samplesFor(rows) {
       const start = Math.max(warm, at)
       const end = Math.min(at + birth.life, row.duration, 30)
       if (end <= start) continue
-      const t = row.offset + (start - warm) + (end - start) / 3
+      const t = (row.offset ?? 0) + (start - warm) + (end - start) / 3
       times.set(t, () => mesh.getWorldPosition(new THREE.Vector3()))
     }
   }
@@ -50,9 +50,10 @@ function check(mesh, row, births, label) {
   const { material } = mesh
   const { uTime, uMeshTimeline, uMotionBasis, uUvMotion, uNoiseOffset, uSpriteBirth, uLife,
     uFollowOffset, uNativeBasis, uSize } = material.uniforms
-  const local = uTime.value - row.offset + (row.prewarm ?? 0)
+  const offset = row.offset ?? 0
+  const local = uTime.value - offset + (row.prewarm ?? 0)
   const phase = row.playOnce ? local : local % row.duration
-  if (phase < 0 || phase > 30 || uTime.value < row.offset) return false
+  if (phase < 0 || phase > 30 || uTime.value < offset) return false
   const birth = births.findLast(b => b.frame / 60 <= phase)
   const tick = Math.round(phase * 60)
   const alive = birth && (tick / 60 === phase
@@ -77,12 +78,12 @@ export function verifyTimedBirths(renderer, view, camera, label, rows) {
   if (!rows.length) return
   const times = samplesFor(rows)
   const layers = rows.map(([mesh]) => mesh)
-  let checks = 0
-  const hooks = rows.map(([mesh, row]) => {
+  const layerChecks = rows.map(() => 0)
+  const hooks = rows.map(([mesh, row], index) => {
     const original = mesh.onAfterRender
     const births = reference(row)
     mesh.onAfterRender = (_, scene) => {
-      if (!scene.overrideMaterial && check(mesh, row, births, label)) checks++
+      if (!scene.overrideMaterial && check(mesh, row, births, label)) layerChecks[index]++
     }
     return original
   })
@@ -92,7 +93,7 @@ export function verifyTimedBirths(renderer, view, camera, label, rows) {
     view.host.show(0)
     view.host.renderScene(renderer, camera)
     const result = comparePixels(renderer, view, camera, label, layers, times)
-    return { ...result, layers: layers.length, checks }
+    return { ...result, layers: layers.length, layerChecks, checks: layerChecks.reduce((a, b) => a + b, 0) }
   } finally {
     layers.forEach((mesh, i) => { mesh.onAfterRender = hooks[i] })
     view.host.show(0)

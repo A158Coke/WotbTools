@@ -1,4 +1,5 @@
 import { curveValue, validAlphaSegments, type AlphaSegments } from './attachmentAlphaCurve.js'
+import { particleHz as hz, firstTickAfter as after, ticksUntil as death } from './particleTicks.js'
 import { hash } from './attachmentParticleBirths.js'
 
 export interface Property {
@@ -19,20 +20,6 @@ export interface ParticleWindow {
   end: number
   life: number
   duration: number
-}
-
-const hz = 60
-// Multiplication is only an estimate. Compare in the same units as the
-// update loop so 123 / 60 is still exactly the start, and 249 / 60
-// retires a 4.15 s particle, without swallowing adjacent float values.
-function after(seconds: number) {
-  const tick = Math.round(seconds * hz)
-  return tick / hz > seconds ? tick : tick + 1
-}
-
-function death(seconds: number) {
-  const tick = Math.round(seconds * hz)
-  return tick / hz >= seconds ? tick : tick + 1
 }
 
 function stillAlive(phase: number, born: number, age: number, life: number) {

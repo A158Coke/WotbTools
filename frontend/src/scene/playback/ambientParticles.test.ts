@@ -474,6 +474,11 @@ describe('scene-add particle effects', () => {
     })
     expect(particlesEntry(row)).toBe(true)
     const nested = row.nestedSource!
+    const boundary = buildParticleGeometry({ ...row, nestedSource: {
+      ...nested, source: { ...nested.source, life: 23 / 60 },
+    } })
+    expect(boundary.nestedPaths!.samples).toBe(23)
+    boundary.geometry.dispose()
     const wind = { kind: 'wind', direction: [0, 0, 1], power: 1, frequency: 1, bias: 1, window: [0, 1] }
     const withSource = (overrides: object) => particlesEntry({
       ...row, nestedSource: { ...nested, source: { ...nested.source, ...overrides } },

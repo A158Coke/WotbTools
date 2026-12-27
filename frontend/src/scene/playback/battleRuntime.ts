@@ -332,7 +332,7 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
   const seekFrom = new THREE.Vector3(), seekDirection = new THREE.Vector3();
   function restoreMuzzle(shot: AgentPlaybackShot, cursor: number, now: number) {
     const v = deps.vehicles.vehicleByEid(shot.shooter_eid);
-    if (!v?.gunEffect || !authoredMuzzle.canSpawn(v.gunEffect, now - shot.t_fire)) return;
+    if (!v?.gunEffect || !authoredMuzzle.canSpawn(v.gunEffect, shot.t_fire, now)) return;
     const [from, to] = pathPointsOf(shot);
     seekFrom.set(-from[0], from[1], from[2]);
     seekDirection.set(-to[0], to[1], to[2]).sub(seekFrom).normalize();
@@ -346,8 +346,8 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
     const shots = deps.getData()?.shots;
     if (!shots) return;
     const now = deps.getT();
-    const start = now - authoredMuzzle.maxDuration();
-    for (let cursor = shotPtr - 1; cursor >= 0 && shots[cursor].t_fire > start; cursor--) {
+    const duration = authoredMuzzle.maxDuration();
+    for (let cursor = shotPtr - 1; cursor >= 0 && shots[cursor].t_fire + duration > now; cursor--) {
       restoreMuzzle(shots[cursor], cursor, now);
     }
   }

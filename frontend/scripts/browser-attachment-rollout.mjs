@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { findChrome, launchChromeForCdp } from './browser-chrome.mjs'
 import { startFixtureServer } from './browser-fixtures/fixture-server.mjs'
 import { callPageFunction, Page } from './browser-page.mjs'
+import { openRelease } from './verify-scene-assets.mjs'
 import { cosmeticPath } from '../src/scene/tankViewer/appearance.ts'
 
 async function draw(samples) {
@@ -11,7 +12,12 @@ async function draw(samples) {
   return renderPreviews(samples)
 }
 
-async function probe(origin, samples) {
+async function drawMuzzles(files) {
+  const { verifyMuzzles } = await import('/scripts/browser-fixtures/authored-muzzle.js')
+  return verifyMuzzles(files)
+}
+
+async function probe(origin, samples, render) {
   const chrome = await launchChromeForCdp(findChrome(), {
     gpu: process.env.WOTB_BROWSER_GPU === '1', extraArgs: ['--enable-unsafe-swiftshader'],
   })
@@ -26,12 +32,13 @@ async function probe(origin, samples) {
     // Bound the lifetime of a WebGL context and the size of each CDP message.
     const size = samples[0]?.garage ? 1 : 6
     for (let i = 0; i < samples.length; i += size) {
-      const batch = await callPageFunction(chrome.client, sessionId, draw, samples.slice(i, i + size))
+      const batch = await callPageFunction(chrome.client, sessionId, render, samples.slice(i, i + size))
       results.push(...batch)
       if (results.length % 120 === 0) console.error('已核对 %d / %d 个预览场景', results.length, samples.length)
     }
     assert.deepEqual(page.consoleErrors, [])
     assert.equal(results.length, samples.length)
+    if (render === drawMuzzles) return results
     function totals(kind, keys = ['expected', 'built', 'hidden', 'submitted']) {
       return Object.fromEntries(keys.map(key => [key, results.reduce((total, row) => total + row[kind][key], 0)]))
     }
@@ -43,6 +50,8 @@ async function probe(origin, samples) {
       checked: results.length,
       partial: partialScenes.length,
       partialScenes,
+      droppedCurves: results.filter(row => row.droppedCurves?.length)
+        .map(({ file, scene, state, droppedCurves }) => ({ file, scene, state, droppedCurves })),
       draws: results.reduce((total, row) => total + row.draws, 0),
       rates: totals('rates', ['expected', 'built', 'hidden', 'submitted', 'nested', 'children', 'invalid']),
       meshes: totals('meshes'), sprites: totals('sprites'),
@@ -71,6 +80,10 @@ async function probe(origin, samples) {
 export async function renderAttachments(samples, verified) {
   const assets = new Map(samples.flatMap(({ file, preset, files, garage }) =>
     (files ?? [file]).map(path => [cosmeticPath(garage ? 'garage' : preset ? 'camouflage' : 'attachments', path), path])))
+  return renderLocal(samples, assets, verified, draw)
+}
+
+async function renderLocal(samples, assets, verified, render) {
   const { server, origin } = await startFixtureServer({
     middleware(request, response, next) {
       const path = request.url.split('?')[0]
@@ -84,13 +97,31 @@ export async function renderAttachments(samples, verified) {
     },
   })
   try {
-    return await probe(origin, samples)
+    return await probe(origin, samples, render)
   } finally {
     await server.close()
   }
 }
 
-if (import.meta.main) {
+async function muzzleReport(root) {
+  const { previous, version } = openRelease(root)
+  const index = JSON.parse(previous.verified('gun-effects/index.json'))
+  assert(index.schema === 1 && Object.keys(index.vehicles).length)
+  const files = [...new Set(Object.values(index.effects).flatMap(row => Object.values(row)))]
+  assert(files.length && files.every(file => typeof file === 'string' && file.endsWith('.glb')))
+  const assets = new Map(files.map(file => [cosmeticPath('gun-effects', file), 'gun-effects/' + file]))
+  for (const path of assets.values()) previous.verified(path)
+  const results = await renderLocal(files, assets, previous.verified, drawMuzzles)
+  const review = results.some(row => !row.complete || !row.visible)
+  return { status: review ? 'review' : 'verified', release: version.release, results }
+}
+
+if (import.meta.main && process.argv[2] === '--muzzles') {
+  assert(process.argv.length === 4, 'Expected --muzzles <release root>')
+  const report = await muzzleReport(process.argv[3])
+  console.log(JSON.stringify(report, null, 2))
+  if (report.status === 'review') process.exitCode = 2
+} else if (import.meta.main) {
   const manifest = process.argv[2]
   assert(manifest, 'Expected an exported camouflage sample.json')
   const { preview } = JSON.parse(readFileSync(manifest))

@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { completedCycles, completedTicks, particleHz, ticksUntil } from '../playback/particleTicks.js'
+import { registerTextureDependency } from '../materialDispose.js'
 import { applyParticleWind } from '../particleWindNoise.js'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { curveValue } from '../playback/attachmentAlphaCurve.js'
@@ -6,7 +8,7 @@ import { stripePlan, makeMaterial, type Stripe, type Parent } from './attachment
 
 const finite = Number.isFinite
 const { clamp } = THREE.MathUtils
-const dt = 1 / 60
+const dt = 1 / particleHz
 const randomTableSize = 1024
 const f32 = Math.fround
 const nativeColor = (v: number) => Math.trunc(f32(f32(clamp(v, 0, 1)) * 255)) / 255
@@ -39,7 +41,7 @@ function direction(theta: number, z: number) {
 
 type Point = { position: THREE.Vector3; at: number; speed?: THREE.Vector3 }
 type Trail = {
-  born: number
+  bornTick: number
   limit: number
   seed: number
   tint: number[]
@@ -59,14 +61,14 @@ function checkpoint(tick: number, births: number, serial: number, trails: Trail[
   })) }
 }
 
-function trailAt(p: Stripe, serial: number, time: number) {
+function trailAt(p: Stripe, serial: number, bornTick: number) {
   const parent = p.parent
   const orbit = parent?.cone === undefined
     ? direction(vanDerCorput(serial + 1, 3) * Math.PI * 2, vanDerCorput(serial + 1, 5) * 2 - 1)
     : direction(random01(serial, 8) * Math.PI * 2, Math.cos(random01(serial, 9) * parent.cone))
   if (parent) orbit.applyQuaternion(new THREE.Quaternion().fromArray(parent.basis))
   return {
-    born: time, limit: parent ? parent.life + parent.lifeVariation * random01(serial, 1) : Infinity,
+    bornTick, limit: parent ? parent.life + parent.lifeVariation * random01(serial, 1) : Infinity,
     seed: Math.floor(random01(serial, 3) * 0x100000000),
     tint: p.tint.map(curve => curveValue(curve, random01(serial, 4))),
     distanceOffset: p.randomOffset && p.tile !== 0 ? random01(serial, 5) / p.tile : 0,
@@ -113,7 +115,8 @@ function advanceParent(trail: Trail, parent: Parent, time: number, age: number, 
 function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | null, root: THREE.Object3D) {
   const parent = p.parent
   const maxTrails = parent ? Math.ceil((parent.rate + parent.rateVariation) * (parent.life + parent.lifeVariation + p.life)) + 2 : 1
-  const maxPoints = (Math.ceil(p.life / dt) + 3) * (p.basis === 33 ? 2 : 1)
+  const pointTicks = ticksUntil(p.life)
+  const maxPoints = (pointTicks + 3) * (p.basis === 33 ? 2 : 1)
   const geometry = new THREE.BufferGeometry()
   const position = new THREE.BufferAttribute(new Float32Array(maxTrails * maxPoints * 6), 3).setUsage(THREE.DynamicDrawUsage)
   const uv = new THREE.BufferAttribute(new Float32Array(position.array.length), 3).setUsage(THREE.DynamicDrawUsage)
@@ -158,10 +161,10 @@ function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | n
       births += (parent.rate + parent.rateVariation * random01(tick, 8)) * dt
       while (births >= 1) {
         births--
-        trails.push(trailAt(p, serial++, time))
+        trails.push(trailAt(p, serial++, tick))
       }
     } else if (!parent && trails.length === 0 && p.start < time && time <= p.end) {
-      trails.push(trailAt(p, serial++, time))
+      trails.push(trailAt(p, serial++, tick))
     }
   }
 
@@ -175,20 +178,20 @@ function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | n
 
   // The tail keeps drifting after the emitter stops. Its lifetime belongs to
   // each sampled point, independent of the parent particle's lifetime.
-  function agePoints(points: Point[], time: number) {
-    while (points.length && time - points[0].at >= p.life) points.shift()
+  function agePoints(points: Point[]) {
+    while (points.length && tick - Math.round(points[0].at * particleHz) >= pointTicks) points.shift()
     for (const point of points) if (point.speed) point.position.addScaledVector(point.speed, dt)
   }
 
   function updateTrail(trail: Trail, time: number) {
-    const age = time - trail.born
+    const age = (tick - trail.bornTick) / particleHz
     if (parent && !trail.completed && age > 0 && age < trail.limit) {
       trail.completed = advanceParent(trail, parent, time, age, scratch, worldToLocal)
     }
     if (p.parentPath) trail.position.fromArray(p.parentPath[Math.min(tick, p.parentPath.length - 1)])
     if (age >= trail.limit || time > p.end) trail.completed = true
     if (!trail.completed) sampleHead(trail, time)
-    agePoints(trail.points, time)
+    agePoints(trail.points)
     return !trail.completed || trail.points.length > 0
   }
 
@@ -216,20 +219,22 @@ function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | n
     trails = trails.filter(trail => updateTrail(trail, time))
     // Retain at most six seconds of checkpoints. Dense emitters can always
     // replay from an earlier tick instead of retaining an unbounded copy.
-    if (tick % 60 || trails.reduce((n, t) => n + 1 + t.points.length, 0) > 2048) return
+    if (tick % particleHz || trails.reduce((n, t) => n + 1 + t.points.length, 0) > 2048) return
     if (history.length === 6) history.shift()
     history.push(checkpoint(tick, births, serial, trails))
   }
 
   function advance(samplePose?: (elapsed: number) => void, loopStart = 0) {
-    const elapsed = material.uniforms.uTime.value - p.offset + p.prewarm
-    if (!finite(elapsed) || elapsed < p.prewarm || (p.repeatCount && elapsed >= p.duration * p.repeatCount)) {
+    const seconds = material.uniforms.uTime.value
+    const originTime = p.offset - p.prewarm
+    if (!finite(seconds) || seconds < p.offset || (p.repeatCount && seconds >= originTime + p.duration * p.repeatCount)) {
       reset()
       return
     }
-    const nextCycle = Math.floor(elapsed / p.duration)
-    now = elapsed - nextCycle * p.duration
-    const goal = Math.floor(now / dt)
+    const nextCycle = completedCycles(seconds, originTime, p.duration)
+    const start = originTime + nextCycle * p.duration
+    const goal = completedTicks(seconds, start)
+    now = seconds - start
     if (nextCycle !== cycle || loop !== loopStart) reset()
     else if (goal < tick) rewind(goal)
     cycle = nextCycle
@@ -237,15 +242,14 @@ function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | n
     // Baked keys are local displacements. Their host can still be animated.
     if (!samplePose || tick === goal) {
       readOrigin()
-      while (tick < goal) step(++tick * dt)
+      while (tick < goal) step(++tick / particleHz)
       return
     }
     // Prewarm before the first available pose holds that pose. Render and
     // sibling particle layers must always see the caller's target time.
-    const start = cycle * p.duration + p.offset - p.prewarm
     try {
       while (tick < goal) {
-        const time = ++tick * dt
+        const time = ++tick / particleHz
         samplePose(loopStart + Math.max(0, start + time))
         readOrigin()
         step(time)
@@ -267,7 +271,7 @@ function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | n
 
   function pointOpacity(trail: Trail, point: Point) {
     if (!p.opacity) return p.alpha
-    const fraction = p.opacityDuration ? (point.at - trail.born) / p.opacityDuration : point.at / p.end
+    const fraction = p.opacityDuration ? (point.at - trail.bornTick / particleHz) / p.opacityDuration : point.at / p.end
     return curveValue(p.opacity, clamp(fraction, 0, 1))
   }
 
@@ -290,7 +294,7 @@ function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | n
     }
     const length = distance[distance.length - 1]
     const start = vertex
-    const age = now - trail.born
+    const age = now - trail.bornTick / particleHz
     const vScroll = p.scrollCurve ? scroll[Math.min(scroll.length - 1, tick)] : age * p.scrollV
     for (const [i, point] of points.entries()) {
       if (spherical) {
@@ -356,7 +360,9 @@ export async function buildAttachmentParticleStripes({ scene, parser, root = sce
   if (parser && rows.length) {
     const built = await Promise.all(rows.map(async p => {
       const texture = await parser.getDependency('texture', p.texture).catch(() => null)
+      if (texture instanceof THREE.Texture) registerTextureDependency(scene, texture)
       const noise = p.noise ? await parser.getDependency('texture', p.noise.texture).catch(() => null) : null
+      if (noise instanceof THREE.Texture) registerTextureDependency(scene, noise)
       if (!(texture instanceof THREE.Texture) || (p.noise && !(noise instanceof THREE.Texture))) return null
       return buildStripe(p, texture, noise, root)
     }))

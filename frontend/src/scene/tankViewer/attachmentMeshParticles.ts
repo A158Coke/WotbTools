@@ -8,7 +8,7 @@ import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { registerTextureDependency } from '../materialDispose.js'
 import { particleBlendState } from '../playback/particleBlending.js'
 import { alphaSegmentUniforms, validAlphaSegments, type AlphaSegments } from '../playback/attachmentAlphaCurve.js'
-import { pulseBirth, pulseClock, validSingleLoop, type SingleLoop } from '../playback/singleParticleLoop.js'
+import { bindSinglePulse, pulseAge, pulseClock, validSingleLoop, type SingleLoop } from '../playback/singleParticleLoop.js'
 import { softParticleUniforms } from '../playback/softParticleShader.js'
 import { applyNativeParticleAtlas, isNativeParticleAtlas, nativeParticleAtlasUniforms, type NativeParticleAtlas } from './nativeParticleAtlas.js'
 
@@ -173,7 +173,7 @@ export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture
     hold: p.alphaRamp.map((_, i) => Math.floor(p.alphaSteps / 2 ** i) % 2),
   }
   const frames = (p.frames ?? [p.rect]).map(rect => new THREE.Vector4(...rect))
-  return new THREE.ShaderMaterial({
+  const material = new THREE.ShaderMaterial({
     name: 'AttachmentMeshParticle',
     defines: {
       MAP_MESH_BIRTHS: p.lifeVariation !== undefined ? 1 : 0,
@@ -256,6 +256,8 @@ export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture
     depthWrite: false,
     depthFunc: THREE.LessDepth,
   })
+  if (p.singleLoop) bindSinglePulse(material)
+  return material
 }
 
 export function sampleMeshVertexAnimation(curve: AlphaSegments, age: number, life: number,
@@ -282,8 +284,7 @@ export function sampleMeshVertexAnimation(curve: AlphaSegments, age: number, lif
 
 // Match the fragment shader for both replenished single particles and
 // stationary, non-overlapping rate meshes. A hidden interval has no pose.
-function meshAge(p: MeshParticle, phase: number, pulse: THREE.Vector4 | null) {
-  if (pulse) return THREE.MathUtils.clamp(phase - pulseBirth(phase, pulse), 0, p.life)
+function meshAge(p: MeshParticle, phase: number) {
   if (p.nativeAtlas || phase < p.start) return THREE.MathUtils.clamp(phase - p.start, 0, p.life)
   const birth = p.single
     ? p.start + Math.floor((phase - p.start) / p.life) * p.life
@@ -327,7 +328,7 @@ function bindMeshMotion(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMater
   if (p.mask && birth) uniforms.uMaskUvScale.value.add(new THREE.Vector2().fromArray(birth.maskScaleVariation))
   mesh.onBeforeRender = () => {
     const phase = meshPhase(p, uniforms.uTime.value)
-    const age = meshAge(p, phase, uniforms.uPulse.value)
+    const age = p.singleLoop ? Math.max(0, pulseAge(mesh.material)) : meshAge(p, phase)
     if (atlas && atlasFrames) applyNativeParticleAtlas(uniforms, atlas, atlasFrames, age, p.loopFrames === true)
     if (motion) {
       const { step, keys } = motion

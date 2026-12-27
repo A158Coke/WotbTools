@@ -380,7 +380,7 @@ async function renderPart(renderer, sample) {
     camera.far = host.garageFarPlane(camera, far) * 1.01
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
-    const { rates, sprites, meshes, pulses, timelines, timedSprites, effects } = measureParticleLayers(model)
+    const { rates, sprites, meshes, pulses, timelines, timedSprites, effects, droppedCurves } = measureParticleLayers(model)
     host.renderScene(renderer, camera)
     const firstFrame = { rates: { ...rates }, sprites: { ...sprites }, meshes: { ...meshes } }
     const draws = renderer.info.render.calls
@@ -405,7 +405,7 @@ async function renderPart(renderer, sample) {
     }
     if (renderer.getContext().getError() !== 0) throw new Error('WebGL 错误 ' + label)
     return { file, state, scene: sample.scene, partial: status === 'unsupported',
-      draws, fades, history, nested, paths, sockets, switches, ...firstFrame, pulseReads, meshBirths, spriteBirths, motionPoses, effectCues, garage }
+      draws, fades, history, nested, paths, sockets, switches, droppedCurves, ...firstFrame, pulseReads, meshBirths, spriteBirths, motionPoses, effectCues, garage }
   } finally {
     host.dispose()
     if (scene.children.length !== 2) throw new Error('卸载后仍有残留 ' + label)

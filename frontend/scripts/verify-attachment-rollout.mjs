@@ -250,7 +250,8 @@ export async function verifyRollout(baseline, candidate, browser = false) {
 function missingDraws(result) {
   return result && (result.noDraw.length || result.missingRates.length || result.missingLayers?.length
     || [...result.nested, ...result.paths].some(row => !(row.samples > 0 && row.changed === row.samples))
-    || [...(result.meshBirths ?? []), ...(result.spriteBirths ?? [])].some(row => !row.checks)
+    || [...(result.meshBirths ?? []), ...(result.spriteBirths ?? [])].some(row => !row.checks
+      || row.layerChecks?.length !== row.layers || row.layerChecks?.some(count => !count))
     || result.history.some(row => !row.indices))
 }
 

@@ -1,12 +1,16 @@
 import * as THREE from 'three'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { disposeObject3D } from '../materialDispose.js'
 import { setupParticleEffects } from './cosmeticParticles.js'
 import { setupAttachmentAnimation } from './cosmeticMotion.js'
 import { buildAttachmentParticleStripes, stripeAtlasUv } from './attachmentParticleStripes.js'
 
 const flat = (value: number) => ({ keys: [[0, value, 0, 0]], hold: [0] })
+
+function stripeParser(getDependency = async (_type: string, _index: number) => new THREE.Texture()) {
+  return { getDependency } as GLTF['parser']
+}
 
 function stripe() {
   return {
@@ -40,7 +44,7 @@ describe('attachment particle stripes', () => {
     const row = { ...original, opacity: flat(1), opacityDuration: 2, prewarm: 1, offset: 2,
       parent: { ...original.parent, cone: Math.PI / 10, radius: 0, forces: [wind] } }
     joint.userData.wotbPathStripes = { schema: 1, layers: [row] }
-    const parser = { getDependency: async () => new THREE.Texture() } as unknown as GLTF['parser']
+    const parser = stripeParser()
     const effect = (await setupParticleEffects(model, parser))!
     const camera = new THREE.PerspectiveCamera()
     camera.position.z = 6
@@ -113,7 +117,7 @@ describe('attachment particle stripes', () => {
       fadeFront: 0, fadeBack: 0, repeatCount: 1, parent: null, opacity, nodeVelocity: [0, 0.2, 0],
       parentPath: Array.from({ length: 60 }, (_, tick) => [tick / 60, 0, 0]) }
     scene.userData.wotbPathStripes = { schema: 1, layers: [row] }
-    const parser = { getDependency: async () => new THREE.Texture() } as unknown as GLTF['parser']
+    const parser = stripeParser()
     const effect = (await setupParticleEffects(scene, parser))!
     expect(effect.partial).toBe(false)
     const mesh = effect.roots[0].children[0] as THREE.Mesh
@@ -143,7 +147,7 @@ describe('attachment particle stripes', () => {
       basis: 33, end: 1, prewarm: 0, duration: 5, repeatCount: 1, socketHead: true,
       life: .2, parent: null, opacityDuration: 1, opacity: flat(1), perspective: false }
     joint.userData.wotbPathStripes = { schema: 1, layers: [base, { ...base, basis: 32 }] }
-    const parser = { getDependency: async () => new THREE.Texture() } as unknown as GLTF['parser']
+    const parser = stripeParser()
     const effect = (await setupParticleEffects(root, parser))!
     expect(effect.partial).toBe(false)
     const [both, single] = effect.roots[0].children as THREE.Mesh[]
@@ -179,7 +183,7 @@ describe('attachment particle stripes', () => {
       widthSamples: Array.from({ length: 60 }, (_, i) => i === 30 ? .5 : .1),
       scrollCurve: flat(.6), scrollV: 0, randomOffset: false, perspective: false }
     scene.userData.wotbPathStripes = { schema: 1, layers: [layer] }
-    const parser = { getDependency: async () => new THREE.Texture() } as unknown as GLTF['parser']
+    const parser = stripeParser()
     const effects = (await setupParticleEffects(scene, parser))!
     expect(effects.partial).toBe(false)
     const geometry = (effects.roots[0].children[0] as THREE.Mesh).geometry
@@ -229,7 +233,7 @@ describe('attachment particle stripes', () => {
   it('prewarms a moving soft trail and honors the authored near LOD', async () => {
     const scene = new THREE.Scene()
     scene.userData.attachmentStripes = [stripe()]
-    const parser = { getDependency: async () => new THREE.Texture() } as unknown as GLTF['parser']
+    const parser = stripeParser()
     const { group, materials, stripes } = await buildAttachmentParticleStripes({ scene, parser })
     scene.add(group)
     scene.updateMatrixWorld(true)
@@ -261,7 +265,7 @@ describe('attachment particle stripes', () => {
   it('samples history without drawing and rebuilds only the camera projection on repeated passes', async () => {
     const scene = new THREE.Scene()
     scene.userData.attachmentStripes = [{ ...stripe(), offset: 1, repeatCount: 1, duration: 4, end: 4 }]
-    const parser = { getDependency: async () => new THREE.Texture() } as unknown as GLTF['parser']
+    const parser = stripeParser()
     const effect = (await setupParticleEffects(scene, parser))!
     const mesh = effect.roots[0].children[0] as THREE.Mesh
     const main = new THREE.PerspectiveCamera()
@@ -299,7 +303,7 @@ describe('attachment particle stripes', () => {
   it('restores the emitter remainder, parent motion and drifting points at a checkpoint', async () => {
     const scene = new THREE.Scene()
     scene.userData.attachmentStripes = [{ ...stripe(), nodeVelocity: [0.1, 0.3, 0], prewarm: 0 }]
-    const parser = { getDependency: async () => new THREE.Texture() } as unknown as GLTF['parser']
+    const parser = stripeParser()
     const effect = (await setupParticleEffects(scene, parser))!
     const camera = new THREE.PerspectiveCamera()
     camera.position.z = 6
@@ -341,7 +345,7 @@ describe('attachment particle stripes', () => {
         ...base, end: 3, duration: 3.7, repeatCount: 1, opacity: flat(1),
         parentPath: Array.from({ length: 180 }, (_, i) => [0, i / 120, 0]),
       }] }
-      const parser = { getDependency: async () => new THREE.Texture() } as unknown as GLTF['parser']
+      const parser = stripeParser()
       const effect = (await setupParticleEffects(model, parser))!
       const track = new THREE.VectorKeyframeTrack('socket.position', [0, 4], [0, 0, 0, 4, 0, 0])
       const pose = setupAttachmentAnimation(model, [new THREE.AnimationClip('move', 4, [track])])!
@@ -376,8 +380,77 @@ describe('attachment particle stripes', () => {
     const asset = stripe()
     asset.parent.forces[0].direction = [0, 0]
     scene.userData.attachmentStripes = [asset]
-    const parser = { getDependency: async () => new THREE.Texture() } as unknown as GLTF['parser']
+    const parser = stripeParser()
     const { materials } = await buildAttachmentParticleStripes({ scene, parser })
     expect(materials).toEqual([])
   })
+})
+
+it.each([0, 3])('tracks 60 Hz head and tail steps through a seek, two cameras and restart at offset %s', async offset => {
+  const scene = new THREE.Group()
+  const row = { ...stripe(), offset, end: 5, duration: 6, prewarm: 0, life: .5, repeatCount: 1,
+    parent: null, opacity: flat(1), parentPath: Array.from({ length: 300 }, (_, i) => [i / 10, 0, 0]) }
+  scene.userData.wotbPathStripes = { schema: 1, layers: [row] }
+  const parser = stripeParser()
+  const effect = (await setupParticleEffects(scene, parser))!
+  const mesh = effect.roots[0].children[0] as THREE.Mesh
+  const camera = new THREE.PerspectiveCamera()
+  const sample = (time: number, tick: number) => {
+    effect.update(time)
+    for (const z of [6, 9]) {
+      camera.position.z = z
+      effect.prepare(camera)
+      const points = mesh.geometry.getAttribute('position')
+      expect((points.getX(0) + points.getX(1)) / 2).toBeCloseTo(tick / 10, 5)
+      expect(mesh.geometry.drawRange.count).toBe(29 * 6)
+    }
+  }
+  effect.update(0)
+  const time = offset + 2.05
+  const step = 2 ** (Math.floor(Math.log2(time)) - 52)
+  sample(time - step, 122)
+  sample(time, 123)
+  sample(time + step, 123)
+  sample(offset + 247 / 60, 247)
+  sample(time, 123)
+  effect.restart()
+  effect.update(0)
+  for (let i = 1; i < 123; i++) effect.update(offset + i / 60)
+  sample(time, 123)
+  disposeObject3D(scene)
+})
+
+it('reports invalid legacy stripes and keeps valid siblings', async () => {
+  const scene = new THREE.Group()
+  const parser = stripeParser()
+  scene.userData.attachmentStripes = [stripe(), { ...stripe(), life: -1 }]
+  const mixed = await setupParticleEffects(scene, parser)
+  expect(mixed?.partial).toBe(true)
+  expect(mixed?.roots[0].children).toHaveLength(1)
+  disposeObject3D(scene)
+  for (const value of [null, {}, [null]]) {
+    const bad = new THREE.Group()
+    bad.userData.attachmentStripes = value
+    expect(await setupParticleEffects(bad, parser)).toMatchObject({ partial: true, roots: [] })
+  }
+})
+
+it('retains texture ownership when the other required stripe input is unavailable', async () => {
+  for (const missing of [0, 1]) {
+    const scene = new THREE.Group()
+    const texture = new THREE.Texture()
+    const dispose = vi.spyOn(texture, 'dispose')
+    const parser = stripeParser(async (_, index) => {
+      if (index === missing) throw new Error('absent')
+      return texture
+    })
+    const row = { ...stripe(), end: .5, prewarm: 0, duration: 1, repeatCount: 1, parent: null,
+      perspective: false, opacity: flat(1), parentPath: Array.from({ length: 30 }, () => [0, 0, 0]),
+      noise: { texture: 1, strength: .25 } }
+    scene.userData.wotbPathStripes = { schema: 1, layers: [row] }
+    const effect = await setupParticleEffects(scene, parser)
+    expect(effect).toMatchObject({ partial: true, roots: [] })
+    disposeObject3D(scene)
+    expect(dispose).toHaveBeenCalledOnce()
+  }
 })

@@ -58,6 +58,7 @@ export async function setupParticleEffects(
     }
     const { ambientParticles, ambientSprites, ambientMeshParticles, wotbNestedRates } = target.userData
     const partial = ribbons.partial || missingNestedRates(target, particles.group)
+      || sprites.materials.some(material => material.userData.curveBudgetDropped?.length > 0)
       || expectedRows(ambientParticles) + expectedRows(wotbNestedRates?.layers) !== (particles.builtEntries ?? 0)
       || expectedRows(ambientSprites) !== sprites.materials.length
       || expectedRows(ambientMeshParticles) !== (meshes.builtEntries ?? 0)

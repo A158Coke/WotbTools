@@ -36,7 +36,7 @@ function curveFunction(name: string, array: string, maxCount: number, countUnifo
         }`
 }
 
-export function ambientSpriteVertex(_sizeXKeys?: number, _sizeYKeys?: number, _alphaKeys?: number) {
+export function ambientSpriteVertex(sizeCapacity: number) {
   return `
       #include <common>
       #include <logdepthbuf_pars_vertex>
@@ -81,8 +81,8 @@ export function ambientSpriteVertex(_sizeXKeys?: number, _sizeYKeys?: number, _a
         uniform float uFrameSeed;
       #endif
       #if SIZE_KEYS > 0
-        uniform vec4 uSizeRampX[${MAX_SPRITE_SIZE_KEYS}];
-        uniform vec4 uSizeRampY[${MAX_SPRITE_SIZE_KEYS}];
+        uniform vec4 uSizeRampX[${sizeCapacity}];
+        uniform vec4 uSizeRampY[${sizeCapacity}];
         uniform int uSizeRampXCount;
         uniform int uSizeRampYCount;
       #endif
@@ -92,8 +92,8 @@ export function ambientSpriteVertex(_sizeXKeys?: number, _sizeYKeys?: number, _a
         uniform int uAlphaSteps;
       #endif
       #if SIZE_KEYS > 0
-        ${curveFunction('sizeCurveX', 'uSizeRampX', MAX_SPRITE_SIZE_KEYS, 'uSizeRampXCount', false)}
-        ${curveFunction('sizeCurveY', 'uSizeRampY', MAX_SPRITE_SIZE_KEYS, 'uSizeRampYCount', false)}
+        ${curveFunction('sizeCurveX', 'uSizeRampX', sizeCapacity, 'uSizeRampXCount', false)}
+        ${curveFunction('sizeCurveY', 'uSizeRampY', sizeCapacity, 'uSizeRampYCount', false)}
       #endif
       #if ALPHA_RAMP
         ${curveFunction('alphaCurveAt', 'uAlphaRamp', MAX_SPRITE_ALPHA_RAMP_KEYS, 'uAlphaRampCount', true)}
@@ -172,11 +172,8 @@ export function ambientSpriteVertex(_sizeXKeys?: number, _sizeYKeys?: number, _a
         #endif
         float layerTime = max(effectTime - uInterval.x, 0.0);
         #if SINGLE_LOOP
-          vec2 pulse = singlePulse(effectTime);
-          float birth = pulse.x;
-          layerTime = max(0.0, effectTime - birth);
-        #endif
-        #if SPRITE_TIMELINE
+          float age = max(0.0, uPulseSample.x);
+        #elif SPRITE_TIMELINE
           float age = max(uSpriteBirth.x, 0.0);
         #else
           float age = mod(layerTime, uLife);
@@ -192,7 +189,7 @@ export function ambientSpriteVertex(_sizeXKeys?: number, _sizeYKeys?: number, _a
         #if SPRITE_TIMELINE
           bool activeLayer = uSpriteBirth.x >= 0.0;
         #elif SINGLE_LOOP
-          bool activeLayer = effectTime >= birth && birth <= uPulse.w && layerTime < uLife;
+          bool activeLayer = uPulseSample.x >= 0.0;
         #elif NATIVE_LIFE
           // The layer end time gates births. Its last live particle completes its life.
           bool activeLayer = uInterval.x + floor(layerTime / uLife) * uLife < min(uInterval.y, uDuration);
@@ -206,10 +203,12 @@ export function ambientSpriteVertex(_sizeXKeys?: number, _sizeYKeys?: number, _a
         #else
           float opacity = opacityAt(age / uLife);
         #endif
-        bool playing = (uStopAt < 0.0 || uTime < uStopAt)
-          && (uRepeatCount == 0.0 || elapsed < uDuration * uRepeatCount);
-        vOpacity = (playing && uTime >= uOffset && effectTime >= uInterval.x && activeLayer)
-          ? clamp(opacity, 0.0, 1.0) : 0.0;
+        #if !SINGLE_LOOP
+          bool playing = (uStopAt < 0.0 || uTime < uStopAt)
+            && (uRepeatCount == 0.0 || elapsed < uDuration * uRepeatCount);
+          activeLayer = playing && uTime >= uOffset && effectTime >= uInterval.x && activeLayer;
+        #endif
+        vOpacity = activeLayer ? clamp(opacity, 0.0, 1.0) : 0.0;
         #if COLOR_KEYS > 0
           float normalizedAge = age / uLife;
           vColor = uColorRamp[0].yzw;
@@ -238,7 +237,7 @@ export function ambientSpriteVertex(_sizeXKeys?: number, _sizeYKeys?: number, _a
           #if SPRITE_TIMELINE
             spawn = uSpriteBirth.y;
           #elif SINGLE_LOOP
-            spawn = pulse.y;
+            spawn = uPulseSample.y;
           #endif
           float effectCycle = floor(max(uTime - uOffset, 0.0) / uDuration);
           float frameRandom = fract(sin(dot(vec3(uFrameSeed, spawn, effectCycle), vec3(12.9898, 78.233, 23.014))) * 43758.5453);

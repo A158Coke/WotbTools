@@ -176,7 +176,7 @@ it('restores only live authored muzzle particles with the original shot id and a
   const create = muzzleModule.createAuthoredMuzzle
   const spawn = vi.fn(() => true)
   const spy = vi.spyOn(muzzleModule, 'createAuthoredMuzzle').mockImplementationOnce((...args) => ({
-    ...create(...args), maxDuration: () => 2, canSpawn: (_, age) => age >= 0 && age < 1, spawn,
+    ...create(...args), maxDuration: () => 2, canSpawn: (_, start, time) => time >= start && time < start + 1, spawn,
   }))
   const battle = createBattleRuntime(deps)
   try {

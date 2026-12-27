@@ -3,7 +3,7 @@ import { bindEffectCues, validEffectCues, type EffectCues } from './mapEffectClo
 import { registerTextureDependency } from '../materialDispose.js'
 import { matchesMapVariant } from '../variantFilter.js'
 import { alphaSegmentUniforms, spriteSegmentUniforms, validAlphaSegments } from './attachmentAlphaCurve.js'
-import { pulseClock, validSingleLoop, type SingleLoop } from './singleParticleLoop.js'
+import { bindSinglePulse, pulseClock, validSingleLoop, type SingleLoop } from './singleParticleLoop.js'
 import type { AlphaSegments } from './attachmentAlphaCurve.js'
 import { bindSpriteMotion, nativeSpriteBasis, validSpriteMotion, type SpriteMotion } from './singleSpriteMotion.js'
 import type { ParsedGltf } from '../sceneryAssembly.js'
@@ -105,9 +105,9 @@ const MAX_VERTEX_UNIFORM_VECTORS = 256
 const VERTEX_UNIFORM_RESERVE = 64
 const OPTIONAL_CURVES = ['frameSpeed', 'alphaSegments', 'colorRamp', 'alphaRamp', 'sizeRamp'] as const
 
-function vertexArrayVectors(p: AmbientSprite): number {
+function vertexArrayVectors(p: AmbientSprite, sizeCapacity: number): number {
   let vectors = MAX_SPRITE_FADE_KEYS
-  if (p.sizeRamp) vectors += MAX_SPRITE_SIZE_KEYS * 2
+  if (p.sizeRamp) vectors += sizeCapacity * 2
   if (p.alphaRamp) vectors += MAX_SPRITE_ALPHA_RAMP_KEYS
   if (p.colorRamp) vectors += MAX_SPRITE_COLOR_KEYS
   if (p.alphaSegments) {
@@ -131,19 +131,25 @@ function dropCurve(p: AmbientSprite, key: typeof OPTIONAL_CURVES[number]): boole
   return true
 }
 
-function fitVertexBudget(p: AmbientSprite): AmbientSprite {
-  if (vertexArrayVectors(p) + VERTEX_UNIFORM_RESERVE <= MAX_VERTEX_UNIFORM_VECTORS) return p
+function fitVertexBudget(p: AmbientSprite) {
+  const fits = (row: AmbientSprite, capacity: number) =>
+    vertexArrayVectors(row, capacity) + VERTEX_UNIFORM_RESERVE <= MAX_VERTEX_UNIFORM_VECTORS
+  if (fits(p, MAX_SPRITE_SIZE_KEYS)) return { sprite: p, sizeCapacity: MAX_SPRITE_SIZE_KEYS }
+  // Minigun needs 59 alpha keys but only 6/1 size keys. Use one compact
+  // shader variant for short ramps before giving up an authored curve.
+  const compact = 8
+  const sizeCapacity = p.sizeRamp?.every(keys => keys.length <= compact) ? compact : MAX_SPRITE_SIZE_KEYS
   // Only combinations that cannot fit even with frame data in a texture are
   // degraded. Frame speed and segmented alpha go first because both have a
   // scalar-alpha fallback; size and colour curves stay as long as possible.
   const fit = { ...p }
   const dropped: string[] = []
   for (const key of OPTIONAL_CURVES) {
-    if (vertexArrayVectors(fit) + VERTEX_UNIFORM_RESERVE <= MAX_VERTEX_UNIFORM_VECTORS) break
+    if (fits(fit, sizeCapacity)) break
     if (dropCurve(fit, key)) dropped.push(key)
   }
   if (dropped.length) fit.curveBudgetDropped = dropped
-  return fit
+  return { sprite: fit, sizeCapacity }
 }
 
 function ambientSprite(value: unknown): value is AmbientSprite {
@@ -220,7 +226,7 @@ function ambientSprite(value: unknown): value is AmbientSprite {
 export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
   flowTexture?: THREE.Texture | null, noiseTexture?: THREE.Texture | null,
   maskTexture?: THREE.Texture | null): THREE.ShaderMaterial {
-  const p = fitVertexBudget(p0)
+  const { sprite: p, sizeCapacity } = fitVertexBudget(p0)
   const curve: Array<[number, number]> = Array.isArray(p.alpha) ? p.alpha : [[0, p.alpha]]
   const frameValues = new Float32Array(64 * 2 * 4)
   p.frames.forEach((frame, index) => {
@@ -233,7 +239,7 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
   frameData.generateMipmaps = false
   frameData.needsUpdate = true
   texture.colorSpace = THREE.NoColorSpace
-  return new THREE.ShaderMaterial({
+  const material = new THREE.ShaderMaterial({
     defines: {
       SOFT_PARTICLES: p.softDepthSlope === undefined ? 0 : 1,
       NATIVE_LIFE: p.nativeLife ? 1 : 0, COLOR_KEYS: p.colorRamp?.length ? 1 : 0,
@@ -281,8 +287,8 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
       uMaskRect: { value: new THREE.Vector4(...(p.mask?.rect ?? [0, 0, 1, 1])) },
       uSize: { value: new THREE.Vector2(...p.size) },
       uFresnel: { value: new THREE.Vector2(...(p.fresnel ?? [0, 1])) },
-      uSizeRampX: { value: rampUniform(p.sizeRamp?.[0], MAX_SPRITE_SIZE_KEYS) },
-      uSizeRampY: { value: rampUniform(p.sizeRamp?.[1], MAX_SPRITE_SIZE_KEYS) },
+      uSizeRampX: { value: rampUniform(p.sizeRamp?.[0], sizeCapacity) },
+      uSizeRampY: { value: rampUniform(p.sizeRamp?.[1], sizeCapacity) },
       uSizeRampXCount: { value: p.sizeRamp?.[0].length ?? 0 },
       uSizeRampYCount: { value: p.sizeRamp?.[1].length ?? 0 },
       uAlphaRamp: { value: rampUniform(p.alphaRamp, MAX_SPRITE_ALPHA_RAMP_KEYS) },
@@ -313,7 +319,7 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
       uLodDistances: { value: new THREE.Vector4(...(p.lod?.distances ?? [0, 0, 0, 0])) },
       uLodMask: { value: new THREE.Vector4(...(p.lod?.active.map(Number) ?? [1, 1, 1, 1])) },
     },
-    vertexShader: ambientSpriteVertex(),
+    vertexShader: ambientSpriteVertex(sizeCapacity),
     fragmentShader: ambientSpriteFragment(p.blend, p.noise?.strengthCurve),
     ...particleBlendState(p.blend),
     userData: { mapFog: p.mapFog, curveBudgetDropped: p.curveBudgetDropped },
@@ -321,6 +327,8 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
     depthWrite: false,
     side: THREE.DoubleSide,
   })
+  if (p.singleLoop) bindSinglePulse(material)
+  return material
 }
 
 export interface AmbientSpriteBuildOptions {
@@ -403,9 +411,9 @@ export async function buildAmbientSprites(
         mesh.onBeforeRender = bindSpriteMotion(material, entry, entry.follow)
       } else if (entry.follow) {
         const { step, keys } = entry.follow
-        const { uTime, uFollowOffset } = material.uniforms
+        const { uTime, uOffset, uPrewarm, uFollowOffset } = material.uniforms
         mesh.onBeforeRender = () => {
-          const elapsed = Math.max(0, uTime.value - (entry.offset ?? 0))
+          const elapsed = Math.max(0, uTime.value - uOffset.value) + uPrewarm.value
           const age = entry.playOnce ? elapsed : elapsed % entry.duration
           const f = Math.min(age / step, keys.length - 1)
           const i = Math.floor(f)

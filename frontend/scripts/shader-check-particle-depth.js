@@ -2,6 +2,7 @@ import { buildParticleGeometry } from '../src/scene/playback/ambientParticles.js
 import { makeParticleMaterial } from '../src/scene/playback/ambientParticleShaders.js'
 import * as THREE from 'three'
 import { createParticleDepth } from '../src/scene/particleDepth.js'
+import { makeMeshParticleMaterial } from '../src/scene/tankViewer/attachmentMeshParticles.js'
 import { makeSpriteMaterial } from '../src/scene/playback/ambientSprites.js'
 
 // A white sprite over a black surface. With slope 2 and separation 0.5,
@@ -153,4 +154,75 @@ function checkTrajectory(pixels, slot, frame, x, alive) {
   if (visible !== (count > 0) || (visible && Math.abs(sum / count - 64 * (1 + x)) > 1)) {
     throw new Error('Unexpected socket trajectory ' + JSON.stringify({ slot, frame, x, count, sum }))
   }
+}
+
+// Both adjacent doubles round to the same WebGL float. Sampling the
+// schedule in a shader would therefore miss one side of this boundary.
+export function verifyPulseSteps(renderer) {
+  const clock = {
+    duration: 100, start: .1, end: .2, life: 2, offset: 0, singleLoop: { gap: 3, finish: 99 },
+    blend: 'alpha', color: [1, 1, 1], softDepthSlope: 2,
+  }
+  const white = new THREE.DataTexture(new Uint8Array(4).fill(255), 1, 1)
+  white.needsUpdate = true
+  const sprite = makeSpriteMaterial({ ...clock, axes: 'camera', size: [2, 2], nativeLife: true,
+    frames: [[0, 0, 1, 1, 0, 0, 1, 1]], fps: 0, loopFrames: false, blendFrames: false, alpha: 1 }, white)
+  const mesh = makeMeshParticleMaterial({ ...clock, single: true, rate: 1, rect: [0, 0, 1, 1],
+    alphaRamp: [[0, 1, 0, 0]], alphaSteps: 0 }, white)
+  const scene = new THREE.Scene()
+  const camera = new THREE.PerspectiveCamera(55, 1, .1, 100)
+  camera.position.z = 3
+  const surface = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), new THREE.MeshBasicMaterial({ color: 0 }))
+  surface.position.z = -2
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), sprite)
+  scene.add(surface, plane)
+  let captures = 0
+  scene.onBeforeRender = () => { if (scene.overrideMaterial) captures++ }
+  const previous = renderer.getRenderTarget()
+  const target = new THREE.WebGLRenderTarget(32, 32)
+  const pixel = new Uint8Array(4)
+  const depth = createParticleDepth()
+  let checks = 0
+  try {
+    renderer.setRenderTarget(target)
+    for (const material of [sprite, mesh]) {
+      plane.material = material
+      const cases = [[0, false], [7 / 60, true], [127 / 60, false], [194 / 60, true]]
+      for (const i of [1, 2, 5, 15, 30]) {
+        const tick = 194 + i * 187
+        const t = tick / 60
+        const step = 2 ** (Math.floor(Math.log2(t)) - 52)
+        cases.push([t - step, false], [t, true], [t + step, true], [(tick + 120) / 60, false])
+      }
+      for (const origin of [3, 103]) {
+        const t = origin + 7 / 60
+        const step = 2 ** (Math.floor(Math.log2(t)) - 52)
+        const end = origin + 127 / 60
+        cases.push([t - step, false, 3], [t, true, 3], [end - 2 * step, true, 3], [end, false, 3])
+      }
+      for (const [time, active, offset = 0] of [...cases, ...cases.toReversed()]) {
+        material.uniforms.uOffset.value = offset
+        material.uniforms.uTime.value = time
+        captures = 0
+        depth.render(renderer, scene, camera, [plane], () => renderer.render(scene, camera))
+        renderer.readRenderTargetPixels(target, 16, 16, 1, 1, pixel)
+        if (captures !== Number(active) || (active ? pixel[0] < 250 : pixel[0] !== 0)) {
+          throw new Error('Pulse mismatch ' + JSON.stringify({ sprite: material === sprite, time, active, captures, red: pixel[0] }))
+        }
+        checks++
+      }
+    }
+  } finally {
+    renderer.setRenderTarget(previous)
+    depth.dispose()
+    target.dispose()
+    plane.geometry.dispose()
+    surface.geometry.dispose()
+    surface.material.dispose()
+    sprite.uniforms.uFrameData.value.dispose()
+    sprite.dispose()
+    mesh.dispose()
+    white.dispose()
+  }
+  return checks
 }
