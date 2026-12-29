@@ -8,6 +8,8 @@ import { mapParticleLoopBirths, type MapParticleLoop } from './mapParticleLoops.
 import { makeParticleMaterial } from './ambientParticleShaders.js'
 import * as THREE from 'three'
 import { disposeTexture } from '../materialDispose.js'
+import { pointAttributes, type PointGravity } from './attachmentPointGravity.js'
+import { bindPointClock, pointSlots } from './attachmentPointClock.js'
 import { rateSlots } from './attachmentFlowRate.js'
 import { particleTextureLoader } from './particleTextures.js'
 import { matchesMapVariant } from '../variantFilter.js'
@@ -30,6 +32,7 @@ export interface AmbientParticles {
   turbulenceCurve?: AlphaSegments
   environmentFog?: true
   texture: number
+  pointGravity?: PointGravity
   flow?: { texture: number; speed: number; strength: number }
   noise?: { texture: number; scale: number; scroll: Pair; erosion: AlphaSegments }
   shape: Shape
@@ -153,6 +156,7 @@ export function particleInstanceCount(p: AmbientParticles, limit = MAX_EMITTER_I
   if (p.layerLoop) return mapParticleLoopBirths(p.birthWindow!, p.layerLoop, p.count, p.countVariation, limit, hash)?.length ?? limit + 1
   if (explicitBirths(p)) return mapBurstBirths(p, limit)?.length ?? limit + 1
   if (p.spawnWindow) return Math.floor(p.count * (p.spawnWindow[1] - p.spawnWindow[0]))
+  if (p.pointGravity) return pointSlots(p)
   if (p.flow || p.noise) return rateSlots(p)
   if (p.birthWindow || !p.countVariation) return Math.max(1, Math.ceil(p.count * (p.life + p.lifeVariation)))
   const windows = particleWindows(p)
@@ -324,10 +328,14 @@ export function buildParticleGeometry(p: AmbientParticles, initial?: Float32Arra
   if (tint) geometry.setAttribute('aBirthTint', new THREE.InstancedBufferAttribute(tint, 4))
   geometry.instanceCount = instances
   if (nested) geometry.setAttribute('aNestedParent', new THREE.InstancedBufferAttribute(nested.childPath, 3))
-  function refill(first: number) {
+  const point = p.pointGravity && pointAttributes(geometry, p.pointGravity, !!p.randomSpinDirection)
+  function refill(first: number, stride = 1) {
     // Reconstruct the entire derived state from the source birth ordinal,
     // including frame, tint, rotation and size. Ring indices are not seeds.
-    for (let slot = 0; slot < geometry.instanceCount; slot++) fill(first + slot, slot)
+    for (let slot = 0; slot < geometry.instanceCount; slot++) {
+      fill(first + stride * slot, slot)
+      point?.(first + stride * slot, slot)
+    }
     for (const attribute of Object.values(geometry.attributes)) {
       if (attribute instanceof THREE.InstancedBufferAttribute) attribute.needsUpdate = true
     }
@@ -396,6 +404,7 @@ export async function buildAmbientParticles(
   const candidates: { entry: AmbientParticles; orientations: number[]; window?: ReturnType<typeof fixedBirthWindow> }[] = []
   for (const entry of entries) {
     if (!matchesMapVariant(entry, activeVariant) || !particlesEntry(entry)) continue
+    if (entry.pointGravity && (options.mapParticles || gltf.scene.userData.gunEffectEnd !== undefined)) continue
     const orientations = [1, 2, 4, 8].filter(bit => (entry.orientation ?? 1) & bit)
     const maxPerEmitter = Math.min(MAX_EMITTER_INSTANCES, Math.floor(MAX_SCENE_INSTANCES / orientations.length))
     const window = options.mapParticles ? fixedBirthWindow(entry, maxPerEmitter) : undefined
@@ -450,6 +459,7 @@ export async function buildAmbientParticles(
           forceCycle: mapForceCycle(entry, options.mapParticles === true),
         }, texture, particleCycle(entry, instances), nestedPaths, auxiliary)
         bindEffectCues(material, entry)
+        if (entry.pointGravity) bindPointClock(entry, geometry, material, built.refill)
         if (sample) bindParticleWindow(material, sample)
         if (speedPhase) {
           material.userData.speedRate = true

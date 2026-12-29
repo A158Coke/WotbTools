@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { verifyPointGravity } from './shader-check-point-gravity.js'
 import { buildParticleGeometry } from '../src/scene/playback/ambientParticles.js'
 import { applyMapEffects } from '../src/scene/playback/mapEffectClock.js'
 import { particlesEntry } from '../src/scene/playback/ambientParticleSchema.js'
@@ -187,7 +188,7 @@ function verifyNoise(renderer, target, camera, surface) {
   return samples
 }
 
-export function verifyRateFlow(renderer) {
+export async function verifyRateFlow(renderer) {
   const previous = renderer.getRenderTarget()
   const target = new THREE.WebGLRenderTarget(16, 16)
   const pixel = new Uint8Array(4)
@@ -202,6 +203,7 @@ export function verifyRateFlow(renderer) {
   let samples = 0
   try {
     renderer.setRenderTarget(target)
+    samples += await verifyPointGravity(renderer)
     samples += verifyNoise(renderer, target, camera, surface)
     for (const [blend, strength] of [['alpha', 1.5], ['additive', .6]]) {
       const flow = { texture: 1, speed: 1.25, strength }

@@ -1,6 +1,11 @@
-import { Texture } from 'three'
+import { Texture, NoColorSpace, LinearFilter, type Wrapping } from 'three'
 import { registerTextureDependency } from '../materialDispose.js'
 import type { ParsedGltf } from '../sceneryAssembly.js'
+
+export function linearParticleSampler(texture: Texture, wrap: Wrapping) {
+  return texture.wrapS === wrap && texture.wrapT === wrap && texture.colorSpace === NoColorSpace
+    && texture.minFilter === LinearFilter && texture.magFilter === LinearFilter
+}
 
 // Keep the cache local to this build. A prefetched texture belongs to its
 // source scene even if a sibling texture fails and no mesh is created.
