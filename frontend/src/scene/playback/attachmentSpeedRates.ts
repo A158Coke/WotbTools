@@ -97,15 +97,20 @@ function gcd(a: bigint, b: bigint) {
 // integer units of a birth. Rebase only on a change, never round a partial
 // segment before adding the next one. The rate cap allows one birth per tick.
 function constantBirth(keys: AlphaSegments['keys'], rate: number) {
-  const stops = keys.map(([speed, gain]) => [50 * speed, gain])
+  const points = keys.flatMap(([speed, gain]) => [speed, gain])
   let previous = -1
   let credit = 0n, step = 0n, limit = 1n
   return (speed: number) => {
-    const kmh = Math.min(speed, stops.at(-1)![0])
+    const kmh = Math.min(speed, 50)
     if (previous !== kmh) {
-      const i = stops.findIndex(([at], j) => j > 0 && at >= kmh)
-      const [unit, x, y, end, gain, v, base] = integerUnits([...stops[i - 1], ...stops[i], kmh, rate])
-      const numerator = base * ((end - v) * y + (v - x) * gain)
+      // Compare in exact km/h, including the normalization of the authored
+      // stops. Rounding a breakpoint first can move a birth by one step.
+      const [unit, v, base, ...stops] = integerUnits([kmh, rate, ...points])
+      let i = 0
+      while (i + 4 < stops.length && v > stops[i + 2] * 50n) i += 2
+      const x = stops[i] * 50n, end = stops[i + 2] * 50n
+      const at = v < end ? v : end
+      const numerator = base * ((end - at) * stops[i + 1] + (at - x) * stops[i + 3])
       const denominator = (end - x) * unit * unit * BigInt(particleHz)
       const common = gcd(limit, denominator)
       step = numerator * (limit / common)

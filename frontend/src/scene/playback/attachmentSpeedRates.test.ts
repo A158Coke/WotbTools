@@ -200,3 +200,24 @@ it('keeps the same credit across modifier segments, stops and saturated reverse 
   }
   built.geometry.dispose()
 })
+
+it('does not round the modifier stop to km/h before testing a boundary', () => {
+  const input = {
+    ...row, count: 60, countSegments: { keys: [[0, 60, 0, 0]], hold: [0] },
+    speedModifier: { keys: [[0, 0, 5, 5], [.2, 1, 0, 0]], hold: [0, 0] },
+  }
+  // The stored binary64 value of .2 times 50 exceeds 10 by 5 / 2**53.
+  // Rounding that product first treats a 4 + 6 sum as a full birth.
+  for (const delta of [-1n, 0n, 1n]) {
+    const [[entry, plan]] = speedWindows({ schema: 1, layers: [input] }, [[0, 4], [2 / 60, adjacent(6, delta)]])
+    const built = buildParticleGeometry(entry, plan.initial)
+    const sample = plan.bind(built.geometry, built.refill)
+    sample(2 / 60)
+    expect(built.geometry.instanceCount).toBe(delta > 0n ? 1 : 0)
+    sample(3 / 60)
+    expect(built.geometry.instanceCount).toBe(1)
+    sample(2 / 60)
+    expect(built.geometry.instanceCount).toBe(delta > 0n ? 1 : 0)
+    built.geometry.dispose()
+  }
+})
