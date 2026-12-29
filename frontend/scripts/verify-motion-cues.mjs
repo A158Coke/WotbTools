@@ -126,6 +126,22 @@ function addTurretPoses(poses, driven, driver, clip, channels, cues, period) {
   driven.add(clip.name)
 }
 
+// The returning idle has no explicit seek command. A stop at zero followed
+// by a loop keeps it inactive through the intro. Sample each from its own
+// DVAF clock, including the exact time at which the idle is reactivated.
+function returnsToLoop(cues) {
+  return Array.isArray(cues) && cues.length === 2 && cues[0].at === 0 && cues[0].repeats === 0
+    && cues[1].at > 0 && cues[1].repeats === -1
+}
+
+function sampleExchange(poses, cues, channels, clock) {
+  const { duration, playbackRate } = clock
+  if (returnsToLoop(cues)) appendInterval(poses, channels, cues[1].at, duration / playbackRate, 0, playbackRate)
+  if (cues.length === 1 && cues[0].at === 0 && cues[0].repeats === 1) {
+    appendInterval(poses, channels, 0, duration / playbackRate, 0, playbackRate)
+  }
+}
+
 export function motionPoseSamples(doc, scene) {
   const extras = scene.extras
   const schedule = extras?.wotbAttachmentMotion
@@ -133,6 +149,7 @@ export function motionPoseSamples(doc, scene) {
   if (driver !== undefined) assert(driver?.schema === 1 && Object.keys(driver.bindings).length > 0)
   const driven = new Set()
   const poses = []
+  const exchange = Object.values(schedule ?? {}).some(returnsToLoop)
   const indices = extras?.wotbPreviewAnimations ?? doc.json.animations?.map((_, i) => i) ?? []
   for (const index of indices) {
     const clip = doc.json.animations[index]
@@ -144,7 +161,11 @@ export function motionPoseSamples(doc, scene) {
     const period = extras?.wotbAttachmentRelayPeriod
     addTurretPoses(poses, driven, driver, clip, channels, cues, period)
     if (period) appendRelayPoses(poses, period, cues[0], clip.extras.wotbMotionClock, channels)
-    if (cues) appendPoses(poses, cues, duration, playbackRate, channels)
+    if (cues) {
+      // The presence of a returning idle does not change unrelated timelines.
+      if (exchange && !period && !restart) sampleExchange(poses, cues, channels, clip.extras.wotbMotionClock)
+      appendPoses(poses, cues, duration, playbackRate, channels)
+    }
   }
   assert.equal(driven.size, driver ? Object.keys(driver.bindings).length : 0, 'Missing turret clip')
   return poses

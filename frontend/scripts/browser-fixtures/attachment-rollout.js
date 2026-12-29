@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { verifySocketWinds, verifyParticleBranches } from './attachment-particle-branches.js'
 import { verifyEffectCues, verifyRateBirths, verifyTimedBirths } from './particle-birth-audit.js'
 import { makeWindNoiseTexture } from '../../src/scene/particleWindNoise.ts'
 import { disposeObject3D } from '../../src/scene/materialDispose.ts'
@@ -393,12 +394,14 @@ async function renderPart(renderer, sample) {
     camera.far = host.garageFarPlane(camera, far) * 1.01
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
-    const { rates, sprites, meshes, pulses, timelines, timedSprites, effects, droppedCurves, curvedRates } = measureParticleLayers(model)
+    const { rates, sprites, meshes, pulses, timelines, timedSprites, effects, droppedCurves, curvedRates, socketWinds } = measureParticleLayers(model)
     host.renderScene(renderer, camera)
     const firstFrame = { rates: { ...rates }, sprites: { ...sprites }, meshes: { ...meshes } }
     const draws = renderer.info.render.calls
     const garage = sample.garage ? verifyGarage(renderer, view, camera, model, sample) : undefined
     const motionPoses = verifyMotionPoses(view, model, sample.motionPoses, label)
+    const branches = verifyParticleBranches(renderer, view, camera, label, model)
+    const socketBursts = verifySocketWinds(renderer, view, camera, label, socketWinds)
     const effectCues = verifyEffectCues(view, label, effects)
     const pulseReads = verifyPulses(renderer, view, camera, label, pulses)
     const meshBirths = verifyTimedBirths(renderer, view, camera, label, timelines)
@@ -419,7 +422,7 @@ async function renderPart(renderer, sample) {
     }
     if (renderer.getContext().getError() !== 0) throw new Error('WebGL 错误 ' + label)
     return { file, state, scene: sample.scene, partial: status === 'unsupported',
-      draws, fades, history, nested, paths, sockets, switches, droppedCurves, ...firstFrame, pulseReads, meshBirths, spriteBirths, rateBirths, motionPoses, effectCues, garage }
+      draws, fades, history, nested, paths, sockets, switches, branches, socketBursts, droppedCurves, ...firstFrame, pulseReads, meshBirths, spriteBirths, rateBirths, motionPoses, effectCues, garage }
   } finally {
     host.dispose()
     if (scene.children.length !== 2) throw new Error('卸载后仍有残留 ' + label)

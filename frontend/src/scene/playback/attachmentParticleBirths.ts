@@ -70,14 +70,41 @@ function curvedBirths(rate: AlphaSegments, variation: AlphaSegments, end: number
   return births
 }
 
+type Burst = Pick<AmbientParticles, 'birthWindow' | 'count' | 'countVariation' | 'singleParticle'>
+  & Partial<Pick<AmbientParticles, 'singleReplenish' | 'life' | 'parentPath' | 'distanceRate' | 'countSegments'
+    | 'countVariationSegments' | 'orderedWorldForces' | 'socketStepPoses' | 'constantForces'>>
+
+// A constant, detached emitter can be stationary or sampled on a socket.
+// Evaluate the cumulative count once per tick. Summing e.g. 10/60 six
+// times would miss the first particle at exactly 0.1 seconds.
+function fixedWindBirths(rate: number, end: number, limit: number, birthSteps?: number[]) {
+  const full = completedTicks(end)
+  if (!Number.isSafeInteger(full) || full > particleHz * 1024) return null
+  const births: number[] = []
+  for (let tick = 1; tick <= full; tick++) {
+    const total = Math.floor(tick * rate / particleHz)
+    if (!Number.isSafeInteger(total) || total > limit) return null
+    while (births.length < total) {
+      births.push(tick / particleHz)
+      birthSteps?.push(tick - 1)
+    }
+  }
+  return births
+}
+
 /** The archive omits the global RNG state. Integrate the authored rate on
  * deterministic 60 Hz steps so a finite burst can be sought in either direction. */
-export function mapBurstBirths(p: Pick<AmbientParticles, 'birthWindow' | 'count' | 'countVariation' | 'singleParticle'>
-  & Partial<Pick<AmbientParticles, 'singleReplenish' | 'life' | 'parentPath' | 'distanceRate' | 'countSegments' | 'countVariationSegments'>>,
-  limit: number, birthSteps?: number[]): number[] | null {
+export function mapBurstBirths(p: Burst, limit: number, birthSteps?: number[]): number[] | null {
   if (p.parentPath && p.distanceRate) return distanceBirths(p.parentPath, p.distanceRate, limit)
   const [start, end] = p.birthWindow!
-  if (p.countSegments && p.countVariationSegments) return curvedBirths(p.countSegments, p.countVariationSegments, end, limit)
+  if (p.orderedWorldForces === 1 && p.socketStepPoses) return fixedWindBirths(p.count, end, limit, birthSteps)
+  if (p.countSegments && p.countVariationSegments) {
+    const keys = p.countSegments.keys
+    if (p.orderedWorldForces === 1 && !p.constantForces && !p.countVariation && keys.length === 1) {
+      return fixedWindBirths(keys[0][1], end, limit)
+    }
+    return curvedBirths(p.countSegments, p.countVariationSegments, end, limit)
+  }
   if (p.singleParticle) return singleBirths(p, start, end, limit)
   if (Math.floor(p.count * (end - start)) > limit) return null
   const births: number[] = []

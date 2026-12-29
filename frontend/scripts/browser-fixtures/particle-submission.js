@@ -45,7 +45,7 @@ function rateOrientations(ambientParticles, matches) {
 export function measureParticleLayers(model, map) {
   const sprites = { expected: 0, built: 0, hidden: 0, submitted: 0 }
   const meshes = { ...sprites }
-  const pulses = [], curvedRates = []
+  const pulses = [], curvedRates = [], socketWinds = []
   const timelines = [], timedSprites = [], effects = [], droppedCurves = []
   const counts = { expected: 0, built: 0, hidden: 0, submitted: 0, nested: 0, children: 0, invalid: 0 }
   const matches = map?.matches ?? (() => true)
@@ -92,13 +92,16 @@ export function measureParticleLayers(model, map) {
       for (const [i, mesh] of group.children.entries()) {
         observeMesh(mesh, counts)
         if (orientations[i]?.countSegments && !hidden(mesh)) curvedRates.push([mesh, orientations[i]])
+        if (orientations[i]?.orderedWorldForces && orientations[i].socketStepPoses && !hidden(mesh)) {
+          socketWinds.push([mesh, orientations[i]])
+        }
         if (orientations[i]?.effectCues) effects.push([mesh, orientations[i].effectCues.keys])
       }
     }
   }
   if (map) collect(model)
   else model.traverse(collect)
-  return { rates: counts, sprites, meshes, pulses, timelines, timedSprites, effects, droppedCurves, curvedRates }
+  return { rates: counts, sprites, meshes, pulses, timelines, timedSprites, effects, droppedCurves, curvedRates, socketWinds }
 }
 
 // Isolate actual nested draws from simultaneous body animation and other

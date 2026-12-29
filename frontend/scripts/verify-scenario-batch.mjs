@@ -118,7 +118,8 @@ export function compareScenario(trace, sceneSha256, create, expected) {
   if (trace.status === 'review') {
     assert(trace.blocked.length && trace.blocked.every(item => item.reason), 'Missing rejection evidence')
     assert.throws(() => create(trace, sceneSha256, expected))
-    return { reason: trace.blocked[0].reason, samples: 0 }
+    const { reason, required } = trace.blocked[0]
+    return { reason, ...(required ? { required } : {}), samples: 0 }
   }
   assert.equal(trace.status, 'ok')
   const sample = create(trace, sceneSha256, expected)
@@ -135,6 +136,24 @@ export function compareScenario(trace, sceneSha256, create, expected) {
     else poses.set(t, pose)
   }
   return { samples: times.length, commands: trace.events.reduce((n, e) => n + e.commands.length, 0) }
+}
+
+export function compareBoundCases(output, input, create) {
+  assert.equal(output.bound.length, output.cases.length, 'Missing lifecycle result')
+  const rows = output.cases.map(({ result, ...row }, i) => {
+    const { result: bound, ...identity } = output.bound[i]
+    assert.deepEqual(identity, row, 'Mismatched lifecycle case')
+    assert.equal(bound.effectsSha256, input.effectsSha256, 'Changed lifecycle input')
+    assert.equal(result.until, bound.until, 'Mismatched horizon')
+    return { ...row, ...compareScenario(bound, input.scenes[row.file], create) }
+  })
+  const callbacks = [], resolved = []
+  for (const [index, row] of rows.entries()) {
+    const isolated = output.cases[index].result
+    if (row.reason && isolated.status === 'ok') callbacks.push(row)
+    if (!row.reason && isolated.status === 'review') resolved.push(row)
+  }
+  return { ...tally(rows), callbacks, resolved }
 }
 
 function tally(rows) {
@@ -160,13 +179,14 @@ export async function auditScenarios(repo, root, fixtures, server) {
   const entries = tally(output.cases.map(({ result, ...row }) => ({
     ...row, ...compareScenario(result, input.scenes[row.file], createScenarioTrace),
   })))
+  const bound = compareBoundCases(output, input, createScenarioTrace)
   const replays = tally(hosts.map(({ trace, file, fixture }, i) => ({
     file, fixture, owner: trace.host.owner, vehicle: trace.host.vehicle, inputs: trace.events.length,
     ...compareScenario(output.hosts[i], input.scenes[file], createScenarioTrace, trace),
   })))
   return {
-    status: entries.rejected || replays.rejected || unavailable.length ? 'review' : 'verified',
+    status: entries.rejected || bound.rejected || replays.rejected || unavailable.length ? 'review' : 'verified',
     effectsSha256: input.effectsSha256, unavailable,
-    scenes: Object.keys(input.scenes).length, fixtures: fixtures.length, entries, replays,
+    scenes: Object.keys(input.scenes).length, fixtures: fixtures.length, entries, bound, replays,
   }
 }
