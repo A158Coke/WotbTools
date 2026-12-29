@@ -1,3 +1,4 @@
+import { isParticleBlend, particleFogOutput } from '../playback/particleBlending.js'
 import { Vector3, Vector4, type ShaderMaterial } from 'three'
 
 type Profile = { color: [number, number, number]; limit: number }
@@ -38,7 +39,7 @@ float garageFogAmount(vec3 viewPosition) {
 `
 const fragment = 'uniform vec3 uGarageFogColor;\nvarying float vGarageFog;\n'
 const viewMarker = '// @garageFogView'
-const colorMarker = /\/\/ @garageFogColor (color|gl_FragColor)\b/
+const colorMarker = /\/\/ @garageFogColor (color|gl_FragColor) (\S+)[^\S\r\n]*(?=\r?\n|$)/
 
 // Each appearance owns its materials and uniforms. Install once before
 // first draw and never bind a map, another tank or a depth override.
@@ -49,7 +50,8 @@ export function bindGarageParticleFog(materials: ShaderMaterial[]) {
   const color = new Vector3()
   let partial = false
   for (const layer of layers) {
-    if (!layer.vertexShader.includes(viewMarker) || !colorMarker.test(layer.fragmentShader)) {
+    const match = layer.fragmentShader.match(colorMarker)
+    if (!layer.vertexShader.includes(viewMarker) || !match || !isParticleBlend(match[2])) {
       partial = true
       continue
     }
@@ -57,7 +59,7 @@ export function bindGarageParticleFog(materials: ShaderMaterial[]) {
     // particle-materials-fp.sl:287 and mesh-particle-materials-fp.sl:259
     // mix RGB before soft intersection and before folding identical births.
     layer.fragmentShader = fragment + layer.fragmentShader.replace(colorMarker,
-      '$1.rgb = mix($1.rgb, uGarageFogColor, vGarageFog);')
+      particleFogOutput(match[2], match[1] === 'color' ? 'color' : 'gl_FragColor', 'uGarageFogColor', 'vGarageFog'))
     layer.uniforms.uGarageFog = { value: params }
     layer.uniforms.uGarageFogColor = { value: color }
     layer.needsUpdate = true

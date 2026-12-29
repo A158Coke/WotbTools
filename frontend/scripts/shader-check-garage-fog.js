@@ -6,9 +6,9 @@ import { makeMeshParticleMaterial } from '../src/scene/tankViewer/attachmentMesh
 import { makeMaterial as stripeMaterial } from '../src/scene/tankViewer/attachmentStripeContract.js'
 import { bindGarageParticleFog } from '../src/scene/tankViewer/garageParticleFog.js'
 
-function quads(texture) {
+function quads(texture, blend = 'alpha') {
   const row = {
-    environmentFog: true, color: [1, 1, 1], blend: 'alpha', texture: 0, position: [0, 0, 0],
+    environmentFog: true, color: [1, 1, 1], blend, texture: 0, position: [0, 0, 0],
     frames: [[0, 0, 1, 1, 0, 0, 1, 1]], size: [2, 2], alpha: 1, duration: 2, offset: 0,
     life: 1, start: 0, end: 1, playOnce: true,
   }
@@ -29,6 +29,57 @@ function quads(texture) {
     ['mesh', new THREE.PlaneGeometry(2, 2), makeMeshParticleMaterial(mesh, texture)],
     ['stripe', stripe, stripeMaterial({ ...row, softDepthSlope: null }, texture, null)],
   ]
+}
+
+// Check the framebuffer, including the destination term. With complete
+// blue fog on black, covered alpha modes keep coverage, additive modes
+// contribute nothing. A fully fogged multiply layer must leave white alone.
+function verifyBlends(renderer, target, camera, pixel) {
+  let samples = 0
+  const full = { mode: 'linear', start: 0, end: 1, limit: 1, color: [0, 0, 1] }
+  camera.position.z = 4
+  for (const blend of ['premultiplied', 'alpha', 'additive', 'rgb-add', 'multiply', 'fuse-add']) {
+    const texture = new THREE.DataTexture(new Uint8Array(4), 1, 1)
+    const layers = quads(texture, blend)
+    try {
+      for (const [kind, geometry, material] of layers) {
+        if (kind === 'stripe' && !['alpha', 'additive'].includes(blend)) continue
+        if (kind === 'mesh' && ['multiply', 'fuse-add'].includes(blend)) continue
+        const scene = new THREE.Scene().add(new THREE.Mesh(geometry, material))
+        const multiply = blend === 'multiply'
+        scene.background = new THREE.Color(multiply ? 0xffffff : 0)
+        const binding = bindGarageParticleFog([material])
+        if (!binding || binding.partial) throw new Error('Unbound blend ' + blend)
+        material.uniforms.uTime.value = .25
+        for (const alpha of [0, 128, 255]) {
+          texture.image.data.set([alpha, 0, 0, alpha])
+          texture.needsUpdate = true
+          binding.apply(full)
+          renderer.render(scene, camera)
+          renderer.readRenderTargetPixels(target, 8, 8, 1, 1, pixel)
+          const blue = ['alpha', 'premultiplied', 'fuse-add'].includes(blend) ? alpha : 0
+          const expected = multiply ? [255, 255, 255] : [0, 0, blue]
+          if (expected.some((v, i) => Math.abs(pixel[i] - v) > 1)) {
+            throw new Error('Fog blend mismatch ' + JSON.stringify({ kind, blend, alpha, expected, actual: [...pixel] }))
+          }
+          samples++
+        }
+      }
+    } finally {
+      release(layers, texture)
+    }
+  }
+  return samples
+}
+
+function release(layers, texture) {
+  for (const [, geometry, material] of layers) {
+    geometry.dispose()
+    material.uniforms.uFrameData?.value.dispose()
+    material.uniforms.uFrameRects?.value.dispose()
+    material.dispose()
+  }
+  texture.dispose()
 }
 
 // All four vertices have equal distance. The center pixel must interpolate
@@ -67,15 +118,10 @@ export function verifyGarageFog(renderer) {
         samples++
       }
     }
+    samples += verifyBlends(renderer, target, camera, pixel)
   } finally {
     renderer.setRenderTarget(previous)
-    for (const [, geometry, material] of layers) {
-      geometry.dispose()
-      material.uniforms.uFrameData?.value.dispose()
-      material.uniforms.uFrameRects?.value.dispose()
-      material.dispose()
-    }
-    texture.dispose()
+    release(layers, texture)
     target.dispose()
   }
   return samples

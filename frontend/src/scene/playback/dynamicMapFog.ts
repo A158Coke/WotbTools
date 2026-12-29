@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { MapEffectTime } from './mapEffectClock.js'
 import { sampleLinearTrack } from '../motionTimeline.js'
-import { isParticleBlend, type ParticleBlend } from './particleBlending.js'
+import { isParticleBlend, particleFogOutput } from './particleBlending.js'
 
 type FogKey = readonly [seconds: number, value: number]
 type FogRange = readonly [start: number, end: number]
@@ -24,16 +24,7 @@ float mapFogAmount(vec3 distanceFromCamera) {
   return clamp((length(distanceFromCamera) - uMapFogRange.x) / (uMapFogRange.y - uMapFogRange.x), 0.0, uMapFogLimit);
 }`
 const fragmentPrelude = 'uniform vec3 uMapFogColor;\nvarying float vMapFog;'
-const fogBlend = 'gl_FragColor.rgb = mix(gl_FragColor.rgb, uMapFogColor, vMapFog);'
-const fogMultiply = 'gl_FragColor.rgb *= 1.0 - vMapFog;'
-const particleFogBlend: Record<ParticleBlend, string> = {
-  alpha: fogBlend,
-  additive: fogMultiply,
-  'rgb-add': fogMultiply,
-  'fuse-add': fogBlend,
-  premultiplied: 'gl_FragColor.rgb = mix(gl_FragColor.rgb, uMapFogColor * gl_FragColor.a, vMapFog);',
-  multiply: 'gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(1.0), vMapFog);',
-}
+const fogBlend = particleFogOutput('alpha', 'gl_FragColor', 'uMapFogColor', 'vMapFog')
 
 function record(value: unknown): Record<string, unknown> | null {
   return value != null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
@@ -82,7 +73,8 @@ function withFog(vertex: string, fragment: string, custom: boolean): { vertex: s
     const end = vertex.indexOf('\n', start)
     const color = fragment.match(/\/\/ @mapFogColor(?: ([^\s]+))?[^\S\r\n]*(?=\r?\n|$)/)
     if (start < 0 || end < 0 || !color || (color[1] !== undefined && !isParticleBlend(color[1]))) return null
-    const mix = isParticleBlend(color[1]) ? particleFogBlend[color[1]] : fogBlend
+    const mix = isParticleBlend(color[1])
+      ? particleFogOutput(color[1], 'gl_FragColor', 'uMapFogColor', 'vMapFog') : fogBlend
     const viewPosition = vertex.slice(start + viewMarker.length, end).trim()
     return {
       vertex: vertexPrelude + '\n' + vertex.slice(0, start) + `vMapFog = mapFogAmount(${viewPosition});` + vertex.slice(end),

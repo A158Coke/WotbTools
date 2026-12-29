@@ -239,7 +239,7 @@ export function makeMaterial(p: Stripe, texture: THREE.Texture, noise: THREE.Tex
       '  uv += vec2((texture2D(uNoise, uv).r * 2.0 - 1.0) * uNoiseScale);',
       '#endif',
       '  gl_FragColor = texture2D(uSprite, uv) * vStripeColor;',
-      '// @garageFogColor gl_FragColor', softParticleOutput(p.blend), '}',
+      '// @garageFogColor gl_FragColor ' + p.blend, softParticleOutput(p.blend), '}',
     ].join('\n'),
     ...particleBlendState(p.blend), side: THREE.DoubleSide, transparent: true, depthWrite: false, depthFunc: THREE.LessDepth,
   })

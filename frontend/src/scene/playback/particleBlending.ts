@@ -23,6 +23,15 @@ export function isFuseBlendEdges(value: unknown): value is [number, number] {
   return Array.isArray(value) && value.length === 2 && value.every(Number.isFinite) && value[0] < value[1]
 }
 
+// Fade toward the source color that preserves the destination under
+// each blend equation. Fused RGB acquires coverage after fog is applied.
+export function particleFogOutput(blend: ParticleBlend, value: 'color' | 'gl_FragColor', fog: string, weight: string) {
+  const rgb = value + '.rgb'
+  if (blend === 'additive' || blend === 'rgb-add') return rgb + ' *= 1.0 - ' + weight + ';'
+  const target = blend === 'multiply' ? 'vec3(1.0)' : blend === 'premultiplied' ? fog + ' * ' + value + '.a' : fog
+  return `${rgb} = mix(${rgb}, ${target}, ${weight});`
+}
+
 export function particleBlendUniforms(blend: ParticleBlend, edges: [number, number] = [0.45, 0.55]): Record<string, THREE.IUniform> {
   return blend === 'fuse-add' ? { uFuseBlendEdges: { value: new THREE.Vector2(...edges) } } : {}
 }

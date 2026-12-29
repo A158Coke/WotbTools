@@ -409,7 +409,7 @@ export function ambientSpriteFragment(blend: ParticleBlend, noiseScale?: AlphaSe
         #else
           gl_FragColor = vec4(sprite.rgb * uColor, sprite.a * vOpacity);
         #endif
-        // @garageFogColor gl_FragColor
+        // @garageFogColor gl_FragColor ${blend}
         ${softParticleOutput(blend)}
         // @mapFogColor ${blend}
         ${particleBlendOutput(blend)}
