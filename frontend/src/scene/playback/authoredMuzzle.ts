@@ -106,7 +106,7 @@ export function createAuthoredMuzzle(getScene: () => THREE.Scene | null, invalid
           gltf = null
           return
         }
-        const effects = await buildAmbientParticles(gltf)
+        const effects = await buildAmbientParticles(gltf, null, { allowDetached: false })
         if (signal.aborted || !effects.materials.length) {
           const released = new Set<object>()
           disposeObject3D(effects.group, released)

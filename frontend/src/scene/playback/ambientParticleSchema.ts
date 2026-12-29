@@ -1,6 +1,7 @@
 import { completedTicks, particleHz, ticksUntil } from './particleTicks.js'
 import { validEffectCues } from './mapEffectClock.js'
 import type { AmbientParticles } from './ambientParticles.js'
+import { validDetached } from './attachmentBurstSchema.js'
 import type { FrequencyWind } from '../particleWindNoise.js'
 import { isFuseBlendEdges, isParticleBlend } from './particleBlending.js'
 import { isMapParticleLoop } from './mapParticleLoops.js'
@@ -414,6 +415,7 @@ export function particlesEntry(value: unknown): value is AmbientParticles {
     && (p.birthWindow === undefined || (pair(p.birthWindow) && p.birthWindow[0] >= 0
       && p.birthWindow[1] > p.birthWindow[0] && p.birthWindow[1] <= p.duration))
     && validClear(p) && validSocketStretch(p)
+    && (p.detachedBurst === undefined || validDetached(p))
     && (p.spawnWindow === undefined || (pair(p.spawnWindow) && p.spawnWindow[0] >= 0
       && p.spawnWindow[1] > p.spawnWindow[0] && p.spawnWindow[1] <= p.duration
       && (p.socketBirthPoses !== undefined || p.spawnWindow[1] - p.spawnWindow[0] <= p.life + p.lifeVariation)))
