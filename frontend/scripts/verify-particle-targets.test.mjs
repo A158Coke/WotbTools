@@ -39,6 +39,30 @@ it('derives a single particle dispatch from verified sibling order across pure c
   expect(verifyParticleTargets({}, () => { throw new Error('legacy') })).toBeUndefined()
 })
 
+it('rejects an unaccounted fade without changing the original particle proof', () => {
+  const { root, command, run, starts } = fixture()
+  const self = { ...command, 'act.entityName': '*** Self ***', 'act.stopAfterNRepeats': -1 }
+  const enter = { 'comp.typename': 'FadeInComponent', 'fadeIn.initialAlpha': 0, 'fadeIn.startDelay': .1, 'fadeIn.duration': 2 }
+  const exit = { 'comp.typename': 'FadeOutComponent', 'fadeOut.startDelay': 1, 'fadeOut.duration': 1.5, 'fadeOut.afterFinishDuration': 0 }
+  root.components = { count: 3, '0000': { 'comp.typename': 'ActionComponent', 'ac.actionCount': 2,
+    '0000': { ...self, 'act.type': 13 }, '0001': { ...self, 'act.type': 14 } }, '0001': enter, '0002': exit }
+  expect(run().starts).toEqual(starts)
+  for (const [part, field, invalid] of [
+    [enter, 'fadeIn.initialAlpha', [.5, '0', false, undefined]],
+    [enter, 'fadeIn.startDelay', [-1, null, '0']], [enter, 'fadeIn.duration', [0, -1, undefined]],
+    [exit, 'fadeOut.startDelay', [-1, null, '0']], [exit, 'fadeOut.duration', [0, -1, undefined]],
+    [exit, 'fadeOut.afterFinishDuration', [-1, false, undefined]],
+  ]) {
+    const original = part[field]
+    for (const value of invalid) {
+      part[field] = value
+      expect(run).toThrow(/fade/)
+    }
+    part[field] = original
+  }
+  expect(run().starts).toEqual(starts)
+})
+
 it('rejects any change of clock, identity, closure or leaf content, including a second observer', () => {
   for (const change of [
     ({ proof }) => { proof.rawPending = [''] },

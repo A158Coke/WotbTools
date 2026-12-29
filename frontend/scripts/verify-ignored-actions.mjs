@@ -199,6 +199,15 @@ function actionTree(scene) {
   return { root, byName, types, parents }
 }
 
+function checkFade(kind, component) {
+  const prefix = kind === 13 ? 'fadeIn' : 'fadeOut'
+  const delay = component[prefix + '.startDelay'], duration = component[prefix + '.duration']
+  const hold = kind === 14 ? component['fadeOut.afterFinishDuration'] : 0
+  assert(kind !== 13 || component['fadeIn.initialAlpha'] === 0, 'Unsupported fade-in origin')
+  assert(Number.isFinite(delay) && delay >= 0 && Number.isFinite(duration) && duration > 0
+    && Number.isFinite(hold) && hold >= 0, 'Invalid fade clock')
+}
+
 function checkAdded(node, row, tree) {
   const kind = row['act.type'], target = row['act.entityName'], delay = row['act.delay']
   const repeats = row['act.stopAfterNRepeats']
@@ -217,7 +226,9 @@ function checkAdded(node, row, tree) {
   assert.equal(target, '*** Self ***')
   const component = new Map([[1, 'ParticleEffectComponent'], [6, 'MotionComponent'], [8, 'StateSwitcherComponent'],
     [13, 'FadeInComponent'], [14, 'FadeOutComponent']]).get(kind)
-  assert(tree.types.get(node).has(component))
+  const parts = tree.types.get(node)
+  assert(parts.has(component))
+  if (kind === 13 || kind === 14) checkFade(kind, parts.get(component))
   if (kind === 1) assert(!(node['#hierarchy'] ?? []).length, 'Self would also start descendant effects')
   if (kind === 8) assert(node === tree.root && delay > 0 && row['act.switchIndex'] === -1)
 }
