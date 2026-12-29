@@ -42,6 +42,12 @@ function samplesFor(rows) {
       if (end <= start) continue
       const t = (row.offset ?? 0) + (start - warm) + (end - start) / 3
       times.set(t, () => mesh.getWorldPosition(new THREE.Vector3()))
+      if (row.motion?.erosion) {
+        for (const fraction of [.05, .5, .9]) {
+          const when = (row.offset ?? 0) + (start - warm) + (end - start) * fraction
+          times.set(when, () => mesh.getWorldPosition(new THREE.Vector3()))
+        }
+      }
     }
   }
   return times
@@ -67,6 +73,14 @@ function check(mesh, row, births, label) {
   if (!numbers.every(Number.isFinite) || (age >= 0) !== !!alive
     || (alive && (Math.abs(age - (phase - birth.frame / 60)) > 1e-7 || life !== birth.life))) {
     throw new Error('粒子出生时刻与逐步参考不符 ' + label + ' ' + JSON.stringify({ phase, birth, age, life }))
+  }
+  if (alive && row.motion?.erosion) {
+    const value = rateAt(row.motion.erosion, (phase - birth.frame / 60) / birth.life)
+    const packed = Math.floor(Math.fround(255 * Math.fround(THREE.MathUtils.clamp(value, 0, 1))))
+    const uniform = material.uniforms.uMeshErosion?.value
+    if (!material.defines.MESH_EROSION || uniform?.x !== packed / 255 || uniform.y !== row.motion.erosionAcceleration) {
+      throw new Error('网格粒子的侵蚀曲线与原始采样不符 ' + label)
+    }
   }
   const finished = row.repeatCount && local >= row.duration * row.repeatCount
   if (material.uniforms.uSoftDepth && isSoftParticleActive(material) !== Boolean(alive && !finished)) {

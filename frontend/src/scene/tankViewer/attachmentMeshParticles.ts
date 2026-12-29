@@ -83,6 +83,9 @@ function meshBirthSlots(p: MeshParticle) {
 }
 
 function validTimelineLayer(p: MeshParticle, m: MeshTimeline) {
+  if (m.erosion !== undefined && (p.blend !== 'alpha' || p.blendFrames || p.vertexColors || p.fresnel
+      || p.mask || p.noise || p.flow || p.environmentFog || m.uvScale || m.uvScrollSpeed
+      || (p.uvScale !== undefined && !(p.uvScale?.[0] === 1 && p.uvScale?.[1] === 1)))) return false
   return p.single === true && !p.singleLoop && !p.nativeAtlas && !p.vertexAnimation && !p.fixedBasis
     && p.lifeVariation === undefined && p.ignoreWorldScale === true
     && (p.blendFrames === undefined || typeof p.blendFrames === 'boolean')
@@ -96,7 +99,8 @@ function validMotion(p: MeshParticle) {
   if (m?.schema === 2) return validTimelineLayer(p, m)
   if (p.backSide !== undefined || p.blend === 'rgb-add') return false
   if (m === undefined) return true
-  return !!m && m.schema === undefined && Number.isFinite(m.step) && m.step > 0
+  if (!m || typeof m !== 'object' || 'erosion' in m || 'erosionAcceleration' in m) return false
+  return m.schema === undefined && Number.isFinite(m.step) && m.step > 0
     && Array.isArray(m.keys) && m.keys.length >= 2 && m.keys.length <= 361
     && [9, 13].includes(m.keys[0]?.length)
     && m.keys.every(key => vector(key, m.keys[0].length))
@@ -175,6 +179,7 @@ export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture
     hold: p.alphaRamp.map((_, i) => Math.floor(p.alphaSteps / 2 ** i) % 2),
   }
   const frames = (p.frames ?? [p.rect]).map(rect => new THREE.Vector4(...rect))
+  const erosion = p.motion?.schema === 2 && p.motion.erosion ? p.motion : undefined
   const material = new THREE.ShaderMaterial({
     name: 'AttachmentMeshParticle',
     defines: {
@@ -190,6 +195,7 @@ export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture
       SOFT_PARTICLES: p.softDepthSlope === undefined ? 0 : 1,
       MESH_MOTION: p.motion ? 1 : 0,
       MESH_TIMELINE: p.motion?.schema === 2 ? 1 : 0,
+      MESH_EROSION: erosion ? 1 : 0,
       MESH_FIXED_BASIS: p.fixedBasis ? 1 : 0,
       MESH_FLOW: p.flow && flow ? 1 : 0,
       MESH_NATIVE_ATLAS: p.nativeAtlas && flow ? 1 : 0,
@@ -218,6 +224,7 @@ export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture
       uNoise: { value: noise },
       uNoiseRect: { value: new THREE.Vector4(...(p.noise?.rect ?? [0, 0, 1, 1])) },
       uMeshTimeline: { value: new THREE.Vector3(-1, 1, 0) },
+      ...(erosion ? { uMeshErosion: { value: new THREE.Vector2(0, erosion.erosionAcceleration) } } : {}),
       uNoiseOffset: { value: new THREE.Vector2() },
       uNoiseSpeed: { value: new THREE.Vector2().fromArray(p.noise?.speed ?? [0, 0]) },
       uNoiseStrength: { value: p.noise?.strength ?? 0 },

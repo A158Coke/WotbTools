@@ -137,6 +137,9 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
       uniform float uOffset;
       uniform float uStopAt;
       uniform vec3 uMeshBirth;
+      #if MESH_EROSION
+        uniform vec2 uMeshErosion;
+      #endif
       #if MESH_TIMELINE
         uniform vec3 uMeshTimeline;
         uniform vec2 uNoiseOffset;
@@ -276,6 +279,13 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
           #else
             color *= vMeshVertexColor;
           #endif
+        #endif
+        #if MESH_EROSION
+          // mesh-particle-materials-fp.sl:245–249. Only the unmixed,
+          // unmasked path is bound here, so sprite.a is the raw texel.
+          float srcA = sprite.a;
+          float erosion = clamp(1.0 - uMeshErosion.x, 0.0, 1.0);
+          color.a = srcA - (uMeshErosion.y + 1.0 - srcA * uMeshErosion.y) * erosion;
         #endif
         #if MESH_FRESNEL
           color.a *= vMeshFresnel;

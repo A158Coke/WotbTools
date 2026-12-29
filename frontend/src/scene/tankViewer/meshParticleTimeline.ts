@@ -22,13 +22,28 @@ export interface MeshTimeline extends BirthTimeline {
   randomSpin: boolean
   randomFrame: boolean
   frameSpeed?: AlphaSegments
+  erosion?: AlphaSegments
+  erosionAcceleration?: number
+}
+
+function validErosion({ erosion, erosionAcceleration: acceleration }: MeshTimeline) {
+  if (erosion === undefined) return acceleration === undefined
+  return typeof acceleration === 'number' && acceleration >= 0 && Number.isFinite(Math.fround(acceleration))
+    && validAlphaSegments(erosion) && erosion.keys.every(key =>
+      key[0] <= 1 && key.every(v => Number.isFinite(Math.fround(v))))
+}
+
+// WGC 0xb64861–0xb648d9 and 0x61aa0a: COLOR1 is clamped and packed
+// via truncation to normalized bytes, after evaluating signed curves.
+function packedChannel(value: number) {
+  return Math.trunc(Math.fround(Math.fround(THREE.MathUtils.clamp(value, 0, 1)) * 255)) / 255
 }
 
 export function validMeshTimeline(m: MeshTimeline, p: ParticleWindow) {
   if (!m || m.schema !== 2 || (m.facing !== null && !vector(m.facing, 9))
     || typeof m.randomSpin !== 'boolean' || typeof m.randomFrame !== 'boolean'
     || (m.frameSpeed !== undefined && !validAlphaSegments(m.frameSpeed))
-    || !curves(m.color, 3) || (m.box !== undefined && !vector(m.box, 9))
+    || !validErosion(m) || !curves(m.color, 3) || (m.box !== undefined && !vector(m.box, 9))
     || ![m.angle, m.spin, m.size].every(value => property(value, 3))
     || (m.noise !== undefined && !property(m.noise, 3))
     || ![m.uvScrollSpeed, m.uvScale, m.maskUvScrollSpeed, m.maskUvScale]
@@ -55,9 +70,12 @@ export function bindMeshTimeline(m: MeshTimeline, sample: ReturnType<typeof crea
     const state: THREE.Vector3 = uniforms.uMeshTimeline.value
     if (!birth) {
       state.set(-1, 1, 0)
+      if (m.erosion) uniforms.uMeshErosion.value.x = 0
       return
     }
     const { age, life, index } = birth
+    // 0xb69ff9–0xb6a05e overwrites the per-particle alpha after curve evaluation.
+    if (m.erosion) uniforms.uMeshErosion.value.x = packedChannel(curveValue(m.erosion, age / life))
     const seed = m.seed + index * 19
     const initial = m.randomFrame ? Math.floor(hash(seed + 1) * frames) : 0
     const elapsed = m.frameSpeed ? integratedParticleTime(m.frameSpeed, age, life) : age
@@ -71,7 +89,8 @@ export function bindMeshTimeline(m: MeshTimeline, sample: ReturnType<typeof crea
     for (let i = 0; i < 3; i++) {
       sizes[i] = propertyValue(m.size, i, hash(seed + 3), birth)
       radians[i] = -propertyValue(m.angle, i, hash(seed + 4), birth) - sign * propertyValue(m.spin, i, hash(seed + 5), birth, true)
-      uniforms.uColor.value.setComponent(i, curveValue(m.color[i], age / life))
+      const color = curveValue(m.color[i], age / life)
+      uniforms.uColor.value.setComponent(i, m.erosion ? packedChannel(color) : color)
     }
     rotate.setFromMatrix4(rotation.makeRotationFromEuler(angles.set(radians[0], radians[1], radians[2])))
     const pose: THREE.Matrix3 = uniforms.uMotionBasis.value
