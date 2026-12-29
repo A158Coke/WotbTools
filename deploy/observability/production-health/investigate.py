@@ -9,9 +9,12 @@ import os
 from pathlib import Path
 import re
 import signal
+import subprocess
+import sys
 import tempfile
 import time
 
+import openai_analysis as ai
 from health_contract import DETECTORS, FIRING, SERVICES, version_query
 
 
@@ -200,6 +203,49 @@ def save_state(path, state):
         Path(temporary.name).unlink(missing_ok=True)
 
 
+def enrich(report, directory, deadline):
+    """Under the scheduler lock, charge before sending. Keep deterministic results on failure."""
+    items = report["investigations"]
+    key = os.environ.get("WOTB_HEALTH_OPENAI_KEY_FILE")
+    if not items or not key:
+        return
+    audit = report["model"] = {"name": ai.MODEL, "status": "unavailable"}
+    if deadline - time.monotonic() < ai.TIMEOUT + 2:
+        audit["status"] = "round_budget"
+        return
+    try:
+        body = ai.request_body(items)
+        if len(body) > 8192:
+            audit["status"] = "input_budget"
+            return
+        path = directory / "model-attempts.json"
+        now = int(time.time())
+        attempts = json.loads(path.read_text()) if path.exists() else []
+        if not isinstance(attempts, list) or any(type(t) is not int or t <= 0 for t in attempts):
+            raise ValueError
+        recent = [t for t in attempts if t > now - 86400]
+        if len(recent) >= ai.MAX_ATTEMPTS:
+            audit["status"] = "daily_budget"
+            return
+        save_state(path, [*recent, now])
+        proc = subprocess.run([sys.executable, "-E", "-s", "-S", "-B", ai.__file__, key], env={},
+                              input=body, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=ai.TIMEOUT)
+        if proc.returncode:
+            audit["status"] = {2: "credential", 3: "denied", 4: "rate_limited", 6: "response",
+                               7: "timeout"}.get(proc.returncode, "unavailable")
+            return
+        analyses, usage = ai.parse(proc.stdout, items)
+        for item, analysis in zip(items, analyses):
+            item["model_analysis"] = analysis
+        audit.update(status="completed", **usage)
+    except subprocess.TimeoutExpired:
+        audit["status"] = "timeout"
+    except (ValueError, TypeError, KeyError, RecursionError, OverflowError):
+        audit["status"] = "response"
+    except OSError:
+        audit["status"] = "unavailable"
+
+
 def main():
     from grafana_mcp import GrafanaMCP
     parser = argparse.ArgumentParser()
@@ -226,6 +272,7 @@ def main():
                                             args.window_minutes)
             if report["status"] != "monitor_unavailable":
                 save_state(path, current)
+                enrich(report, args.state_dir, deadline)
             print(json.dumps(report, ensure_ascii=False))
             return int(report["status"] == "monitor_unavailable")
     except (OSError, ValueError, RuntimeError, TypeError, AttributeError):

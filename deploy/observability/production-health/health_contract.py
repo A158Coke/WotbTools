@@ -1,5 +1,8 @@
 """Finite detector and evidence contracts shared by the runner and MCP transport."""
 from dataclasses import dataclass
+import os
+from pathlib import Path
+import stat
 
 FIRING = 'ALERTS{alertstate="firing"}'
 SERVICES = ("wotb-backend", "ai-service")
@@ -65,3 +68,19 @@ INSTANT_QUERIES = {FIRING, *(version_query(s) for s in SERVICES),
 
 def allowed_instant(expr):
     return isinstance(expr, str) and expr in INSTANT_QUERIES
+
+
+def private_credential(path):
+    if not path.is_absolute() or path.is_symlink() or not path.is_file():
+        return False
+    if os.name != "posix":
+        return True
+    info = path.stat()
+    mode = stat.S_IMODE(info.st_mode)
+    if not mode & 0o077:
+        return True
+    # systemd 255 grants the dynamic UID read access via a named ACL. Its
+    # mask appears as group read on the root-owned, read-only credential mount.
+    return (mode == 0o440 and info.st_uid == info.st_gid == 0
+            and path.parent.parent == Path("/run/credentials") and path.resolve() == path
+            and bool(os.statvfs(path).f_flag & os.ST_RDONLY))
