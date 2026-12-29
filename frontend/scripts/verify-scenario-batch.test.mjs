@@ -47,7 +47,11 @@ it('reports only absent replay evidence and validates damage against the selecte
   expect(read(data)).toBe('Missing damage events')
   expect(read({ ...data, damage_events: [] })).toEqual([])
   expect(() => read({ ...data, damage_events: null })).toThrow()
-  const damage = { victim_eid: 1, source_eid: 2, damage: 1, t: 1, cause: 0 }
+  const damage = { victim_eid: 1, source_eid: 2, damage: 1, hp: 10, t: 1, cause: 0 }
+  for (const invalid of [{ damage: '1' }, { damage: null }, { damage: undefined }, { damage: 0, t: 5 },
+    { victim_eid: 99, t: -1 }, { source_eid: 3, t: '1' }, { cause: 3, t: NaN }]) {
+    expect(() => read({ ...data, damage_events: [damage, { ...damage, ...invalid }] })).toThrow(/Scenario host input/)
+  }
   expect(() => read({ ...data, damage_events: [{ ...damage, t: 5 }] })).toThrow()
   const hits = [damage, { ...damage, damage: 0 }, { ...damage, source_eid: 3 }, { ...damage, t: 2 }]
   expect(read({ ...data, damage_events: hits })).toEqual([{
