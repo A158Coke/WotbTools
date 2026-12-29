@@ -1,12 +1,14 @@
 import * as THREE from 'three'
 import { assetProvider } from '../assetProvider.js'
 import { collectMaterialTextures, disposeObject3D } from '../materialDispose.js'
+import { instanceRateClock } from './attachmentFlowRate.js'
 import { buildAmbientParticles } from './ambientParticles.js'
 import { parsePlaybackGltf } from './playbackGltf.js'
 
 type Layer = THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>
 type Muzzle = { group: THREE.Group; materials: THREE.ShaderMaterial[] }
-type Preset = Muzzle & { end: number; complete: boolean; spare: Muzzle[] }
+type Instance = Muzzle & { clocks: ((time: number, start: number) => void)[] }
+type Preset = Muzzle & { end: number; complete: boolean; spare: Instance[] }
 
 function collectRetainedResources(root: THREE.Object3D): Set<object> {
   const keep = new Set<object>()
@@ -22,28 +24,37 @@ function collectRetainedResources(root: THREE.Object3D): Set<object> {
   return keep
 }
 
-function instanceFor(preset: Preset): Muzzle {
+function instanceFor(preset: Preset): Instance {
   const spare = preset.spare.pop()
   if (spare) return spare
   const group = new THREE.Group()
   const materials: THREE.ShaderMaterial[] = []
+  const clocks: Instance['clocks'] = []
   for (const child of preset.group.children) {
     const layer = child as Layer
     const source = layer.material
     const material = source.clone()
     for (const [key, uniform] of Object.entries(source.uniforms)) {
-      if (key === 'uTime' || key.startsWith('uSoftDepth')) continue
+      if (key === 'uTime' || key === 'uRateClock' || key.startsWith('uSoftDepth')) continue
       const cloned = material.uniforms[key].value
       if (cloned !== uniform.value && cloned?.isTexture) cloned.dispose()
       material.uniforms[key] = uniform
     }
+    const sample = instanceRateClock(source, material)
+    if (sample) clocks.push(sample)
     const mesh = new THREE.Mesh(layer.geometry, material)
     mesh.position.copy(layer.position)
     mesh.frustumCulled = false
     materials.push(material)
     group.add(mesh)
   }
-  return { group, materials }
+  return { group, materials, clocks }
+}
+
+function sampleShot(instance: Instance, start: number, time: number) {
+  for (const material of instance.materials) material.uniforms.uTime.value = time - start
+  // Compare absolute shot deadlines before subtraction loses an emission step.
+  for (const sample of instance.clocks) sample(time, start)
 }
 
 export function createAuthoredMuzzle(getScene: () => THREE.Scene | null, invalidate: () => void,
@@ -52,7 +63,7 @@ export function createAuthoredMuzzle(getScene: () => THREE.Scene | null, invalid
   root.name = 'AuthoredMuzzleParticles'
   const presets = new Map<string, Preset>()
   const pending = new Map<string, Set<() => void>>()
-  const active = new Map<number, { preset: Preset; instance: Muzzle; start: number }>()
+  const active = new Map<number, { preset: Preset; instance: Instance; start: number }>()
   const right = new THREE.Vector3()
   const up = new THREE.Vector3()
   const basis = new THREE.Matrix4()
@@ -154,7 +165,7 @@ export function createAuthoredMuzzle(getScene: () => THREE.Scene | null, invalid
     right.normalize()
     up.crossVectors(right, forward).normalize()
     instance.group.quaternion.setFromRotationMatrix(basis.makeBasis(right, forward, up))
-    for (const material of instance.materials) material.uniforms.uTime.value = time - start
+    sampleShot(instance, start, time)
     if (root.parent !== scene) scene.add(root)
     root.add(instance.group)
     bindFog?.(instance.group)
@@ -162,7 +173,7 @@ export function createAuthoredMuzzle(getScene: () => THREE.Scene | null, invalid
     return preset.complete
   }
 
-  function retire(entry: { preset: Preset; instance: Muzzle }) {
+  function retire(entry: { preset: Preset; instance: Instance }) {
     entry.instance.group.removeFromParent()
     entry.preset.spare.push(entry.instance)
   }
@@ -173,7 +184,7 @@ export function createAuthoredMuzzle(getScene: () => THREE.Scene | null, invalid
         active.delete(shotId)
         continue
       }
-      for (const material of entry.instance.materials) material.uniforms.uTime.value = time - entry.start
+      sampleShot(entry.instance, entry.start, time)
     }
   }
   function clear() {
