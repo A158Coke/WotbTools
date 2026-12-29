@@ -82,3 +82,77 @@ it('keeps callback-only failures, recovered bindings and the exact missing obser
   expect(() => alter({ effectsSha256: 'b'.repeat(64) })).toThrow(/Changed lifecycle input/)
   expect(() => alter({ until: 8 })).toThrow(/Mismatched horizon/)
 })
+
+function reversible() {
+  const speed = direction => ['MotionUpdateSpeed', 7, direction]
+  const custom = 'TankAliveInBattle'
+  const alarms = [[1, 1], [1.5, 1], [4, 1], [5, -1], [5.5, 1], [6, -1], [6.5, -1], [9, -1], [9.5, 1]]
+  return {
+    ...trace, until: 10.25, effectsSha256: 'b'.repeat(64), motionClocks: [[7, 2, 1, false]], signedMotionOwners: [7],
+    events: [
+      { ...event(.5, 0, [[8, 4, 1]]), owner: 4, custom },
+      { ...event(.5, 0, [speed(-1), [6, 7, 1]]), custom },
+      ...alarms.map(([at, direction], i) => ({
+        ...event(at, i, [speed(direction), ['MotionResume', 7, 1]]), entry: 'alarm',
+      })),
+    ],
+  }
+}
+
+it('checks the signed pose at both endpoints, on a reversal and between alarms', () => {
+  const input = reversible()
+  const times = eventTimes(input)
+  for (const stop of [3, 6, 8]) expect(times).toEqual(expect.arrayContaining([stop - 1e-7, stop, stop + 1e-7]))
+  const read = createScenarioTrace(input, scene)
+  for (const [at, expected] of [[.25, null], [.75, 0], [1.25, .25], [3, 2], [4, 2], [5.25, 1.75],
+    [5.5, 1.5], [6, 2], [6.5, 1.5], [8, 0], [9, 0], [10.25, .75]]) {
+    expect(read(at).motionTime(7)).toBe(expected)
+  }
+  expect(read(1).latest('resume', 7)).toEqual({ at: 1, target: 7, channel: 'resume', value: 1 })
+  expect(read(.75).latest('resume', 7)).toBeNull()
+  expect(compareScenario(input, scene, createScenarioTrace)).toEqual({ samples: times.length, commands: 21 })
+})
+
+it('keeps same-direction fractional observations in one run, with separately bound sibling clips', () => {
+  const input = reversible()
+  input.motionClocks.push([10, 2, 1, false], [11, 3, 1, false])
+  input.events[0].commands = [[8, 4, 0], [6, 10, -1], [6, 11, 1]]
+  input.events.length = 4
+  input.events.forEach((row, i) => { row.at = [0, 0, .1, .2][i] })
+  input.until = .9
+  expect(compareScenario(input, scene, createScenarioTrace).commands).toBe(9)
+  // Subtracting at both observation times would produce .7999999999999999.
+  expect(createScenarioTrace(input, scene)(.9).motionTime(7)).toBe(.8)
+})
+
+it('catches repeatable signed clock errors even if every reversed frame matches the forward pass', () => {
+  const input = reversible()
+  for (const [badAt, wrong] of [[.5, 2], [3, 0], [5.25, 2], [5.5, 0], [8, 2], [10.25, 0]]) {
+    const broken = (...args) => {
+      const sample = createScenarioTrace(...args)
+      return t => {
+        const pose = sample(t)
+        return { ...pose, motionTime: id => id === 7 && t === badAt ? wrong : pose.motionTime(id) }
+      }
+    }
+    expect(() => compareScenario(input, scene, broken)).toThrow(/Signed motion/)
+  }
+})
+
+it('requires a bound owner and a complete direction and resume pair even with a permissive consumer', () => {
+  const good = reversible()
+  const accept = () => createScenarioTrace(good, scene)
+  for (const change of [
+    t => { t.signedMotionOwners = [7, 8] }, t => { t.effectsSha256 = undefined },
+    t => { t.motionClocks[0][3] = true }, t => { t.motionClocks[0][2] = 2 },
+    t => { t.events[0].commands[0][2] = -1 }, t => { t.events[1].custom = 'other' },
+    t => { t.events[0].commands.push([6, 7, -1]) }, t => { t.events[0].commands.push([6, 19, -1]) },
+    t => { t.events[2].commands.pop() }, t => { t.events[2].commands[1] = [6, 7, 1] },
+    t => { t.events[2].commands[0][2] = 0 }, t => { t.events[2].at = .5 },
+    t => { t.events[2].owner = 8 }, t => { t.events[3].entry = 'other' },
+  ]) {
+    const input = reversible()
+    change(input)
+    expect(() => compareScenario(input, scene, accept)).toThrow()
+  }
+})

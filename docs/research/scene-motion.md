@@ -212,6 +212,14 @@ node frontend/scripts/verify-replay-checkpoints.mjs --scenario scene.sc2.json re
 
 本地核对 [Agent #118 的 f132ae7](https://github.com/fanypcd/WoT-Blitz-Agent/commit/f132ae7f9b1d20d32ccbb49c34c9afba70084794) 并与 [#117 的 1efec2b](https://github.com/fanypcd/WoT-Blitz-Agent/commit/1efec2bcc9777e77e78a741d3831351d68cc98b1) 合并试算。导出输入为 WGC Windows 11.22.0.30_7407179。消费端可单独部署，候选资源没有切换到生产数据集。动作字段、原生代码位置和执行边界见[上游资源契约](https://github.com/fanypcd/WoT-Blitz-Agent/blob/f132ae7f9b1d20d32ccbb49c34c9afba70084794/docs/attachment-action-queue.md)。
 
+### 反向单次片段与恢复
+
+离线 `--scenario` 对带 `signedMotionOwners` 的结果额外核对来源摘要、独占的片段时钟和事件顺序。只有一个目标，绑定片段初始倍率为 1，结束不重绕。先由父级选择分支，再由同刻同名事件启动子级。独立旁支可以播放自己的动画。子级以负方向从零帧启动，之后每个闹钟都先变速再恢复。恢复不重新选择片段，不清空当前帧。到达端点后保持，只有方向反转才离开端点。没有标记的旧轨迹仍拒绝负速率和恢复命令。
+
+在完整的来源场景与效果索引上，用 `node frontend/scripts/verify-replay-checkpoints.mjs --scenario <场景.json> <上游轨迹.json> <效果索引.json>` 复核。验收脚本按每段方向独立积分，检查切换、区间内部和停端前后，正序和逆序均须相符。重复方向不额外切分积分区间。外部炮塔角度来自显式观测，现有预览是否完整仍按资产原始诊断判断。
+
+目前仅用于复核有来源证明、只激活一次且没有完成监听的动作。切走与重入时的队列、缺失的原局角度和随机值、客户端实际帧间隔仍需独立证据。本项不改变查看器原有炮塔驱动、碰撞判定或生产资源。
+
 ### 回放事件与观测
 
 离线核验工具从固定版本的回放 WASM 读取车辆和事件。脚本实例由调用者显式选择，不能由此推断原车装配。可用信号包括第一次战斗阶段、车辆开火、己车死亡、敌方造成的伤害、对敌击杀和撞击击杀。只在有对应来源时生成事件。涉及敌我关系时检查队伍，原因不明时不猜击杀方式。同一时刻跨信号顺序由传入的信号列表指定，不声明与客户端所有系统的调度顺序相同。

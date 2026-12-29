@@ -9,7 +9,7 @@ import { loadPinnedReplayWasm } from './pinned-replay-wasm.mjs'
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const channels = new Map([
   [1, 'particle'], [4, 'particle'], [6, 'motion'], [7, 'motion'], [8, 'switch'], [13, 'fadeIn'], [14, 'fadeOut'],
-  ['MotionUpdateSpeed', 'rate'], ['MotionSetFrame', 'frame'], ['RotateAroundAxis', 'rotation'],
+  ['MotionUpdateSpeed', 'rate'], ['MotionResume', 'resume'], ['MotionSetFrame', 'frame'], ['RotateAroundAxis', 'rotation'],
 ])
 
 function readInputs(root) {
@@ -89,9 +89,73 @@ function compile(repo, root, request) {
   return JSON.parse(proc.stdout)
 }
 
-export function eventTimes(trace, epsilon = 1e-7) {
-  const edges = trace.events.flatMap(({ at }) => [at - epsilon, at, at + epsilon])
-  return [...new Set([0, ...edges, trace.until])].filter(t => t >= 0 && t <= trace.until).sort((a, b) => a - b)
+// Validate the recorded speed/start pairs independently of the consumer.
+// Integrate each constant-direction interval once, stopping at its first
+// endpoint. Resuming never seeks to the beginning of a clip.
+function signedReference(trace) {
+  const owners = trace.signedMotionOwners
+  if (owners === undefined) return
+  assert(Array.isArray(owners) && owners.length === 1 && Number.isSafeInteger(owners[0]))
+  assert(typeof trace.effectsSha256 === 'string' && /^[a-f0-9]{64}$/.test(trace.effectsSha256))
+  const [id] = owners
+  const clocks = trace.motionClocks.filter(row => row[0] === id)
+  assert.equal(clocks.length, 1)
+  const duration = clocks[0][1]
+  assert(Number.isFinite(duration) && duration > 0)
+  assert.deepEqual(clocks[0], [id, duration, 1, false])
+  const [parent, start, ...alarms] = trace.events
+  assert(parent && start && parent.owner !== id && Number.isSafeInteger(parent.owner))
+  assert(parent.at === start.at && typeof parent.custom === 'string' && parent.custom && parent.custom === start.custom)
+  const state = parent.commands[0][2]
+  assert(Number.isSafeInteger(state) && state >= 0)
+  assert.deepEqual(parent.commands[0], [8, parent.owner, state])
+  const actors = new Set([id, parent.owner])
+  for (const command of parent.commands.slice(1)) {
+    const [, other, repeats] = command
+    assert(Number.isSafeInteger(other) && !actors.has(other) && trace.motionClocks.some(row => row[0] === other))
+    assert(Number.isSafeInteger(repeats) && (repeats === -1 || repeats > 0))
+    assert.deepEqual(command, [6, other, repeats])
+    actors.add(other)
+  }
+  assert(trace.events.every(event => Array.isArray(event.draws) && !event.draws.length))
+  assert.equal(start.owner, id)
+  assert.deepEqual(start.commands, [['MotionUpdateSpeed', id, -1], [6, id, 1]])
+
+  const turns = [{ at: start.at, direction: -1 }]
+  let previous = start.at
+  for (const { at, commands, owner, custom, entry } of alarms) {
+    assert(owner === id && custom === undefined && entry === alarms[0].entry && entry !== start.entry)
+    const direction = commands[0][2]
+    assert(at > previous && (direction === 1 || direction === -1))
+    assert.deepEqual(commands, [['MotionUpdateSpeed', id, direction], ['MotionResume', id, 1]])
+    // Repeated observations do not split a run into rounded subintervals.
+    if (direction !== turns.at(-1).direction) turns.push({ at, direction })
+    previous = at
+  }
+
+  const stops = [], interiors = [], spans = []
+  let position = 0
+  for (const [i, { at, direction }] of turns.entries()) {
+    const next = turns[i + 1]?.at ?? trace.until
+    const limit = direction === 1 ? duration : 0
+    const stop = at + Math.abs(limit - position)
+    const from = position
+    const value = t => t >= stop ? limit : from + direction * (t - at)
+    spans.push({ at, value })
+    const movingEnd = Math.min(stop, next)
+    if (movingEnd > at) interiors.push(at + (movingEnd - at) / 2)
+    if (stop > at && stop <= next) stops.push(stop)
+    if (stop < next) interiors.push(stop + (next - stop) / 2)
+    position = value(next)
+  }
+  return { id, stops, interiors, value: t => spans.findLast(span => span.at <= t)?.value(t) ?? null }
+}
+
+export function eventTimes(trace, epsilon = 1e-7, signed = signedReference(trace)) {
+  const instants = trace.events.map(e => e.at).concat(signed?.stops ?? [])
+  const edges = instants.flatMap(at => [at - epsilon, at, at + epsilon])
+  const times = new Set([0, ...edges, ...(signed?.interiors ?? []), trace.until])
+  return [...times].filter(t => t >= 0 && t <= trace.until).sort((a, b) => a - b)
 }
 
 // Independent left-to-right reduction, including same-time last writes.
@@ -103,6 +167,9 @@ function reduce(trace, t) {
     if (event.at > t) break
     draws += event.draws.length
     for (const [kind, target, raw] of event.commands) {
+      if (kind === 'MotionResume' || (kind === 'MotionUpdateSpeed' && raw < 0)) {
+        assert(trace.signedMotionOwners?.includes(target), 'Missing signed motion owner')
+      }
       const channel = channels.get(kind)
       assert(channel, 'Unexpected Scenario command ' + kind)
       const value = Array.isArray(raw) ? raw.flat() : raw
@@ -136,7 +203,8 @@ export function compareScenario(trace, sceneSha256, create, expected) {
   }
   assert.equal(trace.status, 'ok')
   const sample = create(trace, sceneSha256, expected)
-  const times = eventTimes(trace, expected ? 1e-6 : 1e-7)
+  const signed = signedReference(trace)
+  const times = eventTimes(trace, expected ? 1e-6 : 1e-7, signed)
   const targets = new Set(trace.events.flatMap(e => e.commands.map(c => c[1])))
   const poses = new Map()
   for (const t of [...times, ...times.slice().reverse()]) {
@@ -145,6 +213,7 @@ export function compareScenario(trace, sceneSha256, create, expected) {
     assert.equal(frame.draws, direct.draws)
     if (expected) assert.equal(frame.signals, expected.events.filter(e => e.at <= t).length)
     const pose = checkCommands(frame, direct.commands, targets)
+    if (signed) assert.equal(frame.motionTime(signed.id), signed.value(t), 'Signed motion mismatch at ' + t)
     if (poses.has(t)) assert.deepEqual(pose, poses.get(t))
     else poses.set(t, pose)
   }
