@@ -43,6 +43,19 @@ export function hostCases(data, source, probe) {
   return [...selected]
 }
 
+// Omitted channels are distinct from empty lists. Leave malformed and mixed
+// requests to the strict host probe so a missing channel cannot mask a bad one.
+export function missingHostInput(data, signals) {
+  if (signals.length === 1 && signals[0] === 'PlayerHasDamageFromEnemy' && data.damage_events === undefined) {
+    return 'Missing damage events'
+  }
+  if (signals.length && new Set(signals).size === signals.length
+    && signals.every(s => s === 'LeftTrackRestored' || s === 'RightTrackRestored')
+    && data.module_repair_events === undefined && data.track_repair_events === undefined) {
+    return 'Missing repair events'
+  }
+}
+
 async function bindFixtures(repo, fixtures, input, probe) {
   const { mod } = await loadPinnedReplayWasm(repo)
   const cases = JSON.parse(readFileSync(join(repo, 'tools/scene-motion/host-cases.json')))
@@ -53,9 +66,9 @@ async function bindFixtures(repo, fixtures, input, probe) {
     for (const { file, owner, signals } of cases) {
       const sceneSha256 = input.scenes[file]
       assert(sceneSha256, 'Missing host fixture scene ' + file)
-      const needsRepair = signals.some(s => s === 'LeftTrackRestored' || s === 'RightTrackRestored')
-      if (needsRepair && data.module_repair_events === undefined && data.track_repair_events === undefined) {
-        unavailable.push({ fixture: basename(fixture), file, owner, reason: 'Missing repair events' })
+      const reason = missingHostInput(data, signals)
+      if (reason) {
+        unavailable.push({ fixture: basename(fixture), file, owner, reason })
         continue
       }
       const source = { owner, signals, replaySha256: digest(raw), effectsSha256: input.effectsSha256 }

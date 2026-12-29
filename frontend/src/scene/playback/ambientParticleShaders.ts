@@ -1,3 +1,4 @@
+import { bindFlowClock, flowAge, flowGravity } from './attachmentFlowRate.js'
 import { forceStep, amplitudeCurve, gravityCurve } from './ambientParticleForces.js'
 import { mapParticleLoopCycle } from './mapParticleLoops.js'
 import { nestedSourceGlsl, nestedUniforms, type NestedPaths } from './mapNestedParticles.js'
@@ -96,6 +97,11 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
       uniform int uWindCount;
       uniform vec4 uLodDistances;
       uniform vec4 uLodMask;
+      #if RATE_FLOW
+        uniform vec2 uFlowRateAndStrength;
+        uniform vec4 uFlowClock;
+        varying vec3 vFlowData;
+      #endif
       varying vec2 vCornerUv;
       varying float vOpacity;
       varying float vOverLife;
@@ -114,10 +120,15 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
       void main() {
         vec4 center = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
         float elapsed = max(uTime - uOffset, 0.0) + uPrewarm;
+        #if RATE_FLOW
+          if (uFlowClock.x < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+          ${flowAge}
+        #else
         float effectTime = (uAuthoredBirths > 1.5 || (uAuthoredBirths > 0.5 && uMapSingleCycle < 0.5)) ? mod(elapsed, uDuration) : elapsed;
         float age = effectTime >= aState.x
           ? (uMapSingleCycle > 0.5 ? effectTime - aState.x : mod(effectTime - aState.x, uCycle))
           : (uMapSingleCycle > 0.5 ? aState.y : uCycle);
+        #endif
         float overLife = age / aState.y;
         vOverLife = overLife;
         #if BIRTH_TINT
@@ -138,11 +149,18 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         if (uTime < uOffset || (uStopAt >= 0.0 && uTime >= uStopAt) || (uRepeatCount > 0.0 && elapsed >= uDuration * uRepeatCount)
             || (uAuthoredBirths > 0.5 && (effectTime < aState.x || effectTime - age > uBirthEnd))) vOpacity = 0.0;
         if (vOpacity <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+        #if RATE_FLOW
+          vec2 phase = fract(age * uFlowRateAndStrength.x + vec2(0.0, 0.5)) - 0.5;
+          vFlowData = vec3(phase * uFlowRateAndStrength.y, abs(phase.x * 2.0));
+        #endif
         float velocityFactor = curveIntegral(uVelocityCurve, overLife);
         vec3 displacement = aMotion.xyz * (aMotion.w * aState.y * velocityFactor);
         #if FORCE_COUNT > 0 || SIMPLE_FORCE || PARTICLE_GRAVITY || FREQUENCY_WINDS > 0 || OVER_LIFE_FORCE
           vec3 worldSpeed = mat3(modelMatrix) * aMotion.xyz * aMotion.w;
           vec3 worldDisplacement = vec3(0.0);
+          #if RATE_FLOW
+            ${flowGravity}
+          #else
           const float stepTime = 1.0 / 60.0;
           for (int step = 0; step < FORCE_STEPS; step++) {
             if (step >= uForceSteps) break;
@@ -176,6 +194,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
               worldSpeed += mat3(modelMatrix) * uOverLifeForce * (dt * curveAt(uOverLifeAcceleration, particleTime / aState.y));
             #endif
           }
+          #endif
           displacement = vec3(0.0);
         #endif
         #if NESTED_PARTICLES
@@ -323,7 +342,19 @@ function frameTexture(frames: AmbientParticles['frames']) {
   return texture
 }
 
-export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture, cycle: number, nested?: NestedPaths) {
+function flowSampler(texture: THREE.Texture, wrap: THREE.Wrapping) {
+  return texture.wrapS === wrap && texture.wrapT === wrap && texture.colorSpace === THREE.NoColorSpace
+    && texture.minFilter === THREE.LinearFilter && texture.magFilter === THREE.LinearFilter
+}
+
+export function makeParticleMaterial(
+  p: AmbientParticles, texture: THREE.Texture, cycle: number, nested?: NestedPaths, flow?: THREE.Texture | null,
+) {
+  // Shared GLB textures retain their authored samplers, even when another
+  // layer references the same image with different addressing.
+  if (p.flow && (!flow || !flowSampler(texture, THREE.ClampToEdgeWrapping) || !flowSampler(flow, THREE.RepeatWrapping))) {
+    throw new Error('Missing or incompatible particle flow texture')
+  }
   texture.colorSpace = THREE.NoColorSpace
   const lod = p.lod?.active ?? [true, true, true, true]
   const distances = p.lod?.distances ?? [0, 0, 0, 0]
@@ -344,7 +375,7 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
     || (p.frequencyWinds?.length ?? 0) > 0 || p.overLifeForce || (p.spinSegments?.keys.length ?? 0) > 0)
   const rawForceSteps = usesForceLoop ? Math.max(0, Math.ceil((p.life + p.lifeVariation) * 60)) : 0
   const forceStepsBucket = bucketForceSteps(rawForceSteps)
-  return new THREE.ShaderMaterial({
+  const material = new THREE.ShaderMaterial({
     defines: {
       SOFT_PARTICLES: p.softDepthSlope === undefined ? 0 : 1, DISPLAY_LOD: p.lod ? 1 : 0,
       IGNORE_WORLD_SCALE: p.ignoreWorldScale ? 1 : 0,
@@ -357,6 +388,7 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       ORDERED_FORCES: p.orderedWorldForces === 1 ? 1 : 0,
       SIMPLE_FORCE: p.simpleForce ? 1 : 0, SOCKET_FORCE: p.socketForces ? 1 : 0,
       RATE_FRESNEL: p.fresnel ? 1 : 0,
+      RATE_FLOW: p.flow ? 1 : 0,
       FORCE_STEPS: forceStepsBucket,
       STRETCH_VELOCITY: p.stretchVelocity ? 1 : 0,
       SOCKET_STRETCH: p.socketStretch ? 1 : 0,
@@ -405,6 +437,10 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       uTime: { value: 0 },
       uEmitterOffset: { value: new THREE.Vector3(...(p.emitterOffset ?? [0, 0, 0])) },
       uSprite: { value: texture },
+      ...(p.flow ? {
+        uFlow: { value: flow },
+        uFlowRateAndStrength: { value: new THREE.Vector2(p.flow.speed, p.flow.strength) },
+      } : {}),
       uFrameRects: { value: frameTex },
       uFrameCount: { value: p.frames.length },
       uHasFrameAnim: { value: (p.frameFPS ?? 0) > 0 ? 1 : 0 },
@@ -451,4 +487,6 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
     depthWrite: false,
     side: THREE.DoubleSide,
   })
+  if (p.flow) bindFlowClock(material, p)
+  return material
 }

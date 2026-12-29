@@ -18,6 +18,13 @@
     ]
   },
   {
+    "file": "scenes/3d/Tanks/Customization/set_defender_drone.sc2.json",
+    "owner": 16,
+    "signals": [
+      "PlayerHasDamageFromEnemy"
+    ]
+  },
+  {
     "file": "scenes/3d/Tanks/Customization/set_flashlights.sc2.json",
     "owner": 27,
     "signals": [

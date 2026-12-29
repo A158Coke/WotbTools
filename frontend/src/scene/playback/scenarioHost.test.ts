@@ -12,7 +12,7 @@ const data = {
   shots: [{ shooter_eid: 3, t_fire: 3 }, { shooter_eid: 4, t_fire: 4 }, { shooter_eid: 3, t_fire: 7 }],
   kills: [{ t: 4, killer_eid: 3, victim_eid: 4, cause: 0 }, { t: 5, killer_eid: 3, victim_eid: 5, cause: 0 },
     { t: 8, killer_eid: 3, victim_eid: 4, cause: 2 }, { t: 9, killer_eid: 4, victim_eid: 3, cause: 0 }],
-  damage_events: [4, 5, 6].map((source_eid, index) => ({ t: 6 + index * .01, source_eid, victim_eid: 3, cause: 0, damage: 1 })),
+  damage_events: [4, 5, 6].map((source_eid, index) => ({ t: 6 + index * .01, source_eid, victim_eid: 3, cause: 0, damage: 1, hp: 50 })),
 }
 
 it('separates empty fixture channels from malformed host evidence during a batch audit', () => {
@@ -40,6 +40,32 @@ it('binds only authored replay signals for one vehicle and rejects invented sour
   expect(() => bindScenarioHost({ ...data, shots: [{ shooter_eid: 3, t_fire: -1 }] }, host)).toThrow()
   expect(() => bindScenarioHost({ ...data, vehicles: [...data.vehicles, ...data.vehicles] }, host)).toThrow()
   expect(() => bindScenarioHost({ ...data, damage_events: undefined }, host)).toThrow()
+})
+
+it('rejects malformed damage rows before selecting a vehicle, damage amount or cause', () => {
+  const source = { ...host, signals: ['PlayerHasDamageFromEnemy'] }
+  const hit = data.damage_events[0]
+  const valid = [
+    { ...hit, t: 0, source_eid: 0, hp: 65535 }, { ...hit, t: 1, victim_eid: 99, hp: 65533 },
+    { ...hit, t: 2, damage: 0 }, { ...hit, t: 3, cause: 5 }, { ...hit, t: 4, cause: 255 },
+  ]
+  expect(probeScenarioHost({ ...data, damage_events: valid }, source)).toBeNull()
+  expect(bindScenarioHost({ ...data, damage_events: [...valid, { ...hit, t: 10 }] }, source).events)
+    .toEqual([{ at: 10, owner: host.owner, custom: source.signals[0] }])
+  const bad: unknown[] = [
+    null, [], 'hit', ...Object.keys(hit).map(k => Object.fromEntries(Object.entries(hit).filter(([key]) => k !== key))),
+    ...[null, '1', false, NaN, Infinity, -1, 1.5, 65536].map(damage => ({ ...hit, damage })),
+    { ...hit, damage: 0, t: -1 }, { ...hit, source_eid: 5, t: NaN },
+    { ...hit, cause: 3, t: Infinity }, { ...hit, victim_eid: 99, t: 11 },
+    { ...hit, victim_eid: 0 }, { ...hit, source_eid: -1 }, { ...hit, source_eid: 2 ** 32 },
+    { ...hit, victim_eid: 1.5 }, { ...hit, victim_eid: '3' }, { ...hit, source_eid: null },
+    { ...hit, cause: '0' }, { ...hit, cause: -1 }, { ...hit, cause: 256 },
+    { ...hit, hp: -1 }, { ...hit, hp: 65536 }, { ...hit, hp: null },
+  ]
+  for (const row of bad) {
+    const damage_events = [hit, row] as typeof data.damage_events
+    expect(() => probeScenarioHost({ ...data, damage_events }, source)).toThrow(/Scenario host input/)
+  }
 })
 
 it('uses authored client repair names and the exact activated consumable, preserving the recorded order', () => {

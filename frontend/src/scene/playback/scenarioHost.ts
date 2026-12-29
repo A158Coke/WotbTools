@@ -19,7 +19,7 @@ interface Playback {
   vehicles: readonly Pick<AgentVehicleTrack, 'eid' | 'team'>[]
   shots: readonly (Pick<AgentPlaybackShot, 't_fire' | 'shooter_eid'> & Partial<AgentPlaybackShot>)[]
   kills: readonly AgentKillEvent[]
-  damage_events?: readonly Omit<AgentDamageEvent, 'hp'>[]
+  damage_events?: readonly AgentDamageEvent[]
   module_repair_events?: readonly AgentModuleRepairEvent[]
   track_repair_events?: readonly AgentModuleRepairEvent[]
   consumables?: readonly Pick<AgentConsumableEvent, 'eid' | 'state' | 'clock' | 'wire_code' | 'logical_item_id' | 'state_name'>[]
@@ -91,6 +91,26 @@ function impactTimes(data: Playback, vehicle: number, custom: string, opponent: 
   return times
 }
 
+function unsigned(value: number, max: number) {
+  return Number.isSafeInteger(value) && value >= 0 && value <= max
+}
+
+function damageTimes(data: Playback, vehicle: number, opponent: (id: number) => boolean) {
+  const rows = data.damage_events
+  requireInput(Array.isArray(rows))
+  const times: number[] = []
+  // Check the entire method1 projection before discarding unrelated hits.
+  // Source zero, off-roster entities and raw terminal HP sentinels are valid.
+  for (const hit of rows) {
+    requireInput(hit && typeof hit === 'object' && !Array.isArray(hit)
+      && Number.isFinite(hit.t) && hit.t >= 0 && hit.t <= data.meta.duration
+      && unsigned(hit.victim_eid, 0xffffffff) && hit.victim_eid > 0 && unsigned(hit.source_eid, 0xffffffff)
+      && unsigned(hit.damage, 0xffff) && unsigned(hit.hp, 0xffff) && unsigned(hit.cause, 0xff))
+    if (hit.victim_eid === vehicle && hit.damage > 0 && hit.cause <= 2 && opponent(hit.source_eid)) times.push(hit.t)
+  }
+  return times
+}
+
 function eventTimes(data: Playback, vehicle: number, custom: string, opponent: (id: number) => boolean): number[] {
   switch (custom) {
     case 'onBattleStart':
@@ -119,9 +139,7 @@ function eventTimes(data: Playback, vehicle: number, custom: string, opponent: (
       return data.kills.filter(kill => kill.killer_eid === vehicle && opponent(kill.victim_eid)
         && (custom === 'KillEnemyRam' ? kill.cause === 2 : kill.cause === 0 || kill.cause === 1)).map(kill => kill.t)
     case 'PlayerHasDamageFromEnemy':
-      requireInput(data.damage_events)
-      return data.damage_events.filter(hit => hit.victim_eid === vehicle && hit.damage > 0
-        && [0, 1, 2].includes(hit.cause) && opponent(hit.source_eid)).map(hit => hit.t)
+      return damageTimes(data, vehicle, opponent)
     default: throw new Error('Unsupported Scenario host event')
   }
 }

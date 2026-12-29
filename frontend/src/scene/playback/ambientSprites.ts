@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { bindEffectCues, validEffectCues, type EffectCues } from './mapEffectClock.js'
-import { registerTextureDependency } from '../materialDispose.js'
+import { particleTextureLoader } from './particleTextures.js'
 import { matchesMapVariant } from '../variantFilter.js'
 import { alphaSegmentUniforms, spriteSegmentUniforms, validAlphaSegments } from './attachmentAlphaCurve.js'
 import { bindSinglePulse, pulseClock, validSingleLoop, type SingleLoop } from './singleParticleLoop.js'
@@ -362,21 +362,7 @@ export async function buildAmbientSprites(
   if (!parser || !Array.isArray(entries) || options.stale?.()) return { group, materials }
   const validEntries = entries.filter((entry): entry is AmbientSprite =>
     matchesMapVariant(entry, activeVariant) && ambientSprite(entry))
-  const textures = new Map<number, Promise<THREE.Texture | null>>()
-  const loadTexture = (index: number) => {
-    let loading = textures.get(index)
-    if (!loading) {
-      loading = Promise.resolve()
-        .then(() => parser.getDependency('texture', index))
-        .then((texture) => {
-          if (texture instanceof THREE.Texture) registerTextureDependency(gltf.scene, texture)
-          return texture
-        })
-        .catch(() => null)
-      textures.set(index, loading)
-    }
-    return loading
-  }
+  const loadTexture = particleTextureLoader(gltf.scene, parser)
   for (const entry of validEntries) {
     loadTexture(entry.texture)
     if (entry.flow) loadTexture(entry.flow.texture)
