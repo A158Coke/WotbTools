@@ -1,10 +1,10 @@
 import * as THREE from 'three'
-import { bindFlowClock } from './attachmentFlowRate.js'
+import { bindRateClock } from './attachmentFlowRate.js'
 import { particlesEntry } from './ambientParticleSchema.js'
 import { applyMapEffects } from './mapEffectClock.js'
 import { expect, it, vi } from 'vitest'
 import { disposeObject3D } from '../materialDispose.js'
-import { buildAmbientParticles, type AmbientParticles } from './ambientParticles.js'
+import { buildAmbientParticles, particleInstanceCount, type AmbientParticles } from './ambientParticles.js'
 import { makeParticleMaterial } from './ambientParticleShaders.js'
 
 function layer(additive = false): AmbientParticles {
@@ -44,10 +44,10 @@ it.each([30, 15])('replays %i/s births, preserving both sides of a clearing rest
   const row = layer(count === 15)
   const material = new THREE.ShaderMaterial()
   material.uniforms.uTime = { value: 0 }
-  bindFlowClock(material, row)
+  bindRateClock(material, row)
   const sample = (time: number) => {
     applyMapEffects({ sceneSeconds: time, battleSeconds: -1 }, [material], undefined, null)
-    const { x, y, z, w } = material.uniforms.uFlowClock.value
+    const { x, y, z, w } = material.uniforms.uRateClock.value
     expect(z).toBe(count)
     expect(w).toBe(count === 30 ? 45 : 17)
     expect(y).toBeGreaterThanOrEqual(0)
@@ -75,12 +75,132 @@ it.each([30, 15])('replays %i/s births, preserving both sides of a clearing rest
   material.dispose()
 })
 
+it('does not lose a zero-age particle to float subtraction on a delayed one-shot window', () => {
+  const row: AmbientParticles = {
+    ...layer(), shape: 'point', flow: undefined, constantForces: undefined,
+    count: 12, life: .2, lifeVariation: 0, prewarm: undefined, clearOnRestart: undefined,
+    offset: 13, birthWindow: [0, 1.5], repeatCount: 1, speed: 0,
+  }
+  expect(particlesEntry(row)).toBe(true)
+  const material = makeParticleMaterial(row, new THREE.Texture(), .25)
+  const sample = (t: number) => {
+    applyMapEffects({ sceneSeconds: t, battleSeconds: -1 }, [material], undefined, null)
+    return material.uniforms.uRateClock.value.toArray()
+  }
+  try {
+    expect(sample(12.99)[0]).toBe(-1)
+    for (const k of [...Array.from({ length: 18 }, (_, i) => i + 1), 1, 4, 13, 18]) {
+      const time = 13 + k / 12, prior = new Float64Array([time])
+      new BigUint64Array(prior.buffer)[0]--
+      expect(sample(prior[0])[0]).toBe(k - 1)
+      expect(sample(time)).toEqual([k, 0, 12, 3])
+    }
+    expect(sample(14.75)).toEqual([18, .25, 12, 3])
+    expect(sample(22.2)[0]).toBe(18)
+    expect(sample(10013)[0]).toBe(-1)
+  } finally {
+    material.uniforms.uSprite.value.dispose()
+    material.uniforms.uFrameRects.value.dispose()
+    material.dispose()
+  }
+})
+
+function smoke(): AmbientParticles {
+  return {
+    ...layer(), flow: undefined, shape: 'disc', speed: 0, count: 13, prewarm: 5,
+    randomFrameOnStart: true, frameFPS: 0, life: 1.5, lifeVariation: 1,
+    frames: Array.from({ length: 8 }, (_, i) => [i / 8, 0, 1 / 8, 1, 0, 0, 1, 1]),
+    alphaOverLife: [[0, 1]], constantForces: [{ mode: 1, power: [1, 1, 1], window: [0, 10000] }],
+    noise: { texture: 3, scale: .003, scroll: [0, .1],
+      erosion: { keys: [[0, 1.2, -3, -.24], [1, 0, 0, 0]], hold: [0, 0] } },
+  }
+}
+
+it('limits scrolling noise to stationary discs with matching atlas frames and an erosion curve', () => {
+  const row = smoke()
+  expect(particlesEntry(row)).toBe(true)
+  for (const change of [
+    { randomFrameOnStart: false }, { blendFrames: true }, { frameFPS: 32 }, { flow: layer().flow },
+    { frames: [...row.frames].reverse() }, { alphaOverLife: [[0, .9]] }, { alpha: .9 }, { speed: .01 },
+    { radius: .1 }, { count: 31 }, { prewarm: 3.5 }, { spinOverLife: [[0, 0], [1, 1]] },
+    { noise: { ...row.noise, erosion: null } }, { noise: { ...row.noise, scale: 1e40 } },
+    { noise: { ...row.noise, scroll: [NaN, 0] } }, { noise: { ...row.noise, texture: 2 } },
+    { constantForces: [{ mode: 1, power: [0, 0, 0], window: [0, 10000] }] },
+  ]) expect(particlesEntry({ ...row, ...change }), JSON.stringify(change)).toBe(false)
+})
+
+it('keeps both step 10 and step 14 live when the 13/s ring overlaps across the nominal interval', () => {
+  const row = { ...smoke(), life: .075, lifeVariation: 0 }
+  expect(particleInstanceCount(row)).toBe(2)
+  const material = new THREE.ShaderMaterial()
+  material.uniforms.uTime = { value: 0 }
+  bindRateClock(material, row)
+  for (const tick of [0, 4, 5, 9, 10, 14, 10, 0]) {
+    applyMapEffects({ sceneSeconds: tick / 60, battleSeconds: 0 }, [material], undefined, null)
+    const { x, y, w } = material.uniforms.uRateClock.value
+    const times = [0, 5, 10, 14].filter(t => t <= tick)
+    expect(w).toBe(2)
+    expect(x).toBe(64 + times.length)
+    expect(y).toBeCloseTo((tick - times.at(-1)!) / 60, 12)
+  }
+  material.dispose()
+})
+
+it('covers the densest 30 Hz warmup window and the transition to 60 Hz for every accepted rate', () => {
+  // A warmup birth at tick 166 and its tenth successor at tick 315
+  // coexist for one tick even though the nominal product is exactly ten.
+  expect(particleInstanceCount({ ...smoke(), count: 4, life: 2.5, lifeVariation: 0 })).toBe(11)
+  for (let count = 1; count <= 30; count++) {
+    const ticks: number[] = []
+    let remaining = 0
+    for (let i = 1; i <= 240; i++) {
+      const step = i <= 150 ? 2 : 1
+      remaining += step * count
+      if (remaining < 60) continue
+      remaining -= 60
+      ticks.push(i <= 150 ? 2 * i : 150 + i)
+    }
+    for (const life of [1 / 16, .075, .25, 1.1, 2.5, 5]) {
+      const slots = particleInstanceCount({ ...smoke(), count, life, lifeVariation: 0 })
+      expect(ticks.every((tick, i) => i < slots || (tick - ticks[i - slots]) / 60 >= life)).toBe(true)
+    }
+  }
+})
+
 function sampler(wrap: THREE.Wrapping) {
   const texture = new THREE.Texture()
   texture.wrapS = texture.wrapT = wrap
   texture.minFilter = texture.magFilter = THREE.LinearFilter
   return texture
 }
+
+it('loads an erosion atlas together with the matching birth frame and releases both textures', async () => {
+  const scene = new THREE.Scene(), row = smoke()
+  scene.userData.ambientParticles = [row]
+  const textures = [sampler(THREE.ClampToEdgeWrapping), sampler(THREE.RepeatWrapping)]
+  const release = vi.fn()
+  for (const texture of textures) texture.addEventListener('dispose', release)
+  const built = await buildAmbientParticles({ scene, parser: { getDependency: async (_, index) => textures[index - 2] } })
+  scene.add(built.group)
+  try {
+    expect(built.builtEntries).toBe(1)
+    const [material] = built.materials
+    expect(material.defines).toMatchObject({ RATE_FLOW: 0, RATE_NOISE: 1, ALPHA_SEGMENTS: 2 })
+    expect(material.uniforms.uNoise.value).toBe(textures[1])
+    expect(material.uniforms.uNoiseParams.value.toArray()).toEqual([0, .1, .003])
+    expect(material.uniforms.uSegmentAlpha.value[0].x).toBe(0)
+    expect(material.uniforms.uSegmentAlpha.value[0].y).toBe(1.2)
+    for (const t of [0, 5 / 60, 10 / 60, 14 / 60, 9995, 9995 + 1 / 60, 10 / 60, 0]) {
+      applyMapEffects({ sceneSeconds: t, battleSeconds: -1 }, [material], undefined, null)
+      const expected = t === 9995 ? 130000 : t > 9995 ? 65 : 65 + [5, 10, 14].filter(step => t >= step / 60).length
+      expect(material.uniforms.uRateClock.value.x).toBe(expected)
+      expect(material.uniforms.uRateClock.value.w).toBe(33)
+    }
+  } finally {
+    disposeObject3D(scene)
+  }
+  expect(release).toHaveBeenCalledTimes(2)
+})
 
 it('shares both parsed textures but keeps layer-local flow, fog and soft-depth parameters', async () => {
   const scene = new THREE.Scene()

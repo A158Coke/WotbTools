@@ -53,6 +53,10 @@ export const ambientParticleFragment = (blend: ParticleBlend) => `
       #if RATE_FLOW
         uniform sampler2D uFlow;
         varying vec3 vFlowData;
+      #elif RATE_NOISE
+        uniform sampler2D uNoise;
+        uniform vec3 uNoiseParams;
+        varying float vNoiseTime;
       #endif
       uniform sampler2D uFrameRects;
       uniform float uFrameCount;
@@ -89,6 +93,12 @@ export const ambientParticleFragment = (blend: ParticleBlend) => `
           vec2 direction = texture2D(uFlow, vCornerUv).rg * 2.0 - 1.0;
           vec4 sprite = mix(texture2D(uSprite, vCornerUv + direction * vFlowData.x),
                             texture2D(uSprite, vCornerUv + direction * vFlowData.y), vFlowData.z);
+        #elif RATE_NOISE
+          // The paired strips use the same birth frame. Offset absolute
+          // atlas coordinates, so a sample may cross a frame boundary.
+          vec2 uv = vec2((vFrame + vCornerUv.x) / uFrameCount, vCornerUv.y);
+          float red = texture2D(uNoise, uv + uNoiseParams.xy * vNoiseTime).r;
+          vec4 sprite = texture2D(uSprite, uv + vec2((2.0 * red - 1.0) * uNoiseParams.z));
         #else
           vec4 sprite = sampleFrame(vFrame);
           if (uHasBlendFrames > 0.5) sprite = mix(sprite, sampleFrame(vNextFrame), vFrameBlend);
@@ -99,7 +109,11 @@ export const ambientParticleFragment = (blend: ParticleBlend) => `
                        curveAt(uColorCurveG, vOverLife),
                        curveAt(uColorCurveB, vOverLife));
         }
-        gl_FragColor = vec4(sprite.rgb * color, sprite.a * uAlpha * vOpacity);
+        #if RATE_NOISE
+          gl_FragColor = vec4(sprite.rgb * color, sprite.a - (1.0 - vOpacity));
+        #else
+          gl_FragColor = vec4(sprite.rgb * color, sprite.a * uAlpha * vOpacity);
+        #endif
         #if BIRTH_TINT
           gl_FragColor *= vBirthTint;
         #endif
