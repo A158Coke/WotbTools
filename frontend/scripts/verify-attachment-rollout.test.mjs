@@ -132,7 +132,7 @@ it('keeps point gravity limitations and atlas samplers bound to the scene', asyn
     doc.textures[0].sampler = 0
     proof.particles = { rendered: 1, requires_point_gravity_inputs: 1 }
     extras.ambientParticles = [Object.assign(row, {
-      orientation: 1, count: 70, countVariation: 0, prewarm: 2, birthWindow: [0, row.duration],
+      orientation: 1, frameFPS: 1, count: 70, countVariation: 0, prewarm: 2, birthWindow: [0, row.duration],
       pointGravity: { center: [0, 1, 0], radius: .5, power: [1, 1, 1], powerVariation: [0, 0, 0],
         spin: [0, 0, 0], spinVariation: [0, 0, 0] },
     })]
@@ -144,6 +144,14 @@ it('keeps point gravity limitations and atlas samplers bound to the scene', asyn
     x => { delete x.proof.particles.requires_point_gravity_inputs; x.proof.partial = false },
     x => { delete x.extras.ambientParticles }, x => { x.row.birthWindow[1] = 15 },
     x => { x.doc.samplers[0].wrapT = 10497 }, x => { x.row.speed = 1 },
+    x => { x.row.pointGravity.radius = -.5 }, x => { x.row.pointGravity.radius = 0 },
+    x => { delete x.row.pointGravity.center }, x => { x.row.pointGravity.power[2] = null },
+    x => { x.row.pointGravity.spin = [1, 2] }, x => { x.row.pointGravity.spinVariation[2] = -1 },
+    x => { x.row.pointGravity.powerVariation[0] = 1e7 }, x => { x.row.lifeVariation = 3 },
+    x => { delete x.row.frameFPS }, x => { x.row.frameFPS = 61 }, x => { x.row.randomFrameOnStart = true },
+    x => { x.row.frames[0][6] = .5 }, x => { x.row.spinOverLife = [[0, 1]] },
+    x => { x.row.constantForces = [{ mode: 1, power: [1, 1, 1], window: [0, 10] }] },
+    x => { x.row.pointGravity.animation = { keys: [[0, 1, -5, 0], [1, 2, 0, 0]], hold: [0, 0] } },
   ]) {
     const state = point()
     edit(state)

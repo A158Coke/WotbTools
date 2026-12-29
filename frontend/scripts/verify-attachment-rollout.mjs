@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
 import { NodeIO } from '@gltf-transform/core'
 import { verifyIgnoredActions, verifyParticleTargets } from './verify-ignored-actions.mjs'
 import { motionPoseSamples } from './verify-motion-cues.mjs'
@@ -192,9 +193,20 @@ function verifySpeedRegistrations(references, extras, textures) {
   }
 }
 
+// Load the product validator once without running a dev server. The path
+// comes from this checkout, never from the candidate or its metadata.
+let pointSchema
+async function pointValidator() {
+  const { runnerImport } = await import('vite')
+  const root = fileURLToPath(new URL('../', import.meta.url))
+  const path = fileURLToPath(new URL('../src/scene/playback/ambientParticleSchema.ts', import.meta.url))
+  const { module } = await runnerImport(path, { root })
+  return module.particlesEntry
+}
+
 // A deterministic preview cannot certify the original direction table,
 // allocation order or moving host. Every mount must report those gaps.
-function verifyPointRegistrations(references, extras, json) {
+async function verifyPointRegistrations(references, extras, json) {
   const rows = (extras?.ambientParticles ?? []).filter(row => row?.pointGravity !== undefined)
   const support = extras?.wotbPreviewSupport
   const declared = support?.particles?.requires_point_gravity_inputs
@@ -203,13 +215,10 @@ function verifyPointRegistrations(references, extras, json) {
   for (const { part, state } of references) {
     assert(part.source === support.source && attachmentPartial([part], state), 'Unmarked point gravity mount')
   }
+  const valid = await (pointSchema ??= pointValidator())
   for (const row of rows) {
+    assert(valid(row) && Number.isInteger(row.prewarm), 'Unsupported point gravity layer')
     checkRateGeometry(row)
-    assert(row?.pointGravity && row.shape === 'rect' && row.speed === 0 && row.speedVariation === 0)
-    assert(Number.isInteger(row.count) && row.count > 0 && row.count <= 120 && row.countVariation === 0)
-    assert(Number.isInteger(row.duration) && row.duration <= 10000 && Number.isInteger(row.prewarm)
-      && row.prewarm >= 0 && row.prewarm < row.duration && row.clearOnRestart === true)
-    assert.deepEqual(row.birthWindow, [0, row.duration])
     const texture = json.textures?.[row.texture]
     assert(Number.isSafeInteger(row.texture) && row.texture >= 0 && Number.isSafeInteger(texture?.sampler))
     const sampler = json.samplers?.[texture.sampler]
@@ -233,7 +242,7 @@ async function inspectPackage(files, readFile) {
       for (const [scene, { part, state, references: registrations }] of references) {
         const selected = json.scenes[scene ?? json.scene ?? 0]
         verifySpeedRegistrations(registrations, selected.extras, json.textures)
-        verifyPointRegistrations(registrations, selected.extras, json)
+        await verifyPointRegistrations(registrations, selected.extras, json)
         recordSupport(verified, selected.extras?.wotbPreviewSupport, part, state, file, scene ?? json.scene ?? 0)
         for (const action of verifyIgnoredActions(selected.extras?.wotbPreviewSupport, readFile)) {
           verified.ignoredActions ??= []
