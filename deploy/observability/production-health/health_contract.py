@@ -49,6 +49,25 @@ def detectors():
 DETECTORS = detectors()
 
 
+def queue_snapshot(evidence):
+    """Pair vectors by scrape identity, never by position. Return only anonymous pairs."""
+    vectors = {}
+    for field in ("queue_depth", "in_flight"):
+        values = vectors[field] = {}
+        for row in evidence[field]:
+            target = row.get("target")
+            if not target or target in values:
+                return [], "queue:ambiguous_instance"
+            values[target] = row["value"]
+    depths, running = vectors["queue_depth"], vectors["in_flight"]
+    if not depths or depths.keys() != running.keys():
+        return [], "queue:unpaired_instances"
+    pairs = [{"queue_depth": depths[k], "in_flight": running[k]} for k in sorted(depths)]
+    if not any(row["queue_depth"] > 0 and row["in_flight"] > 0 for row in pairs):
+        return pairs, "queue:condition_not_observed"
+    return pairs, None
+
+
 def version_query(service):
     if service not in SERVICES:
         raise ValueError("unknown service")

@@ -15,7 +15,7 @@ import tempfile
 import time
 
 import openai_analysis as ai
-from health_contract import DETECTORS, FIRING, SERVICES, version_query
+from health_contract import DETECTORS, FIRING, SERVICES, queue_snapshot, version_query
 
 
 MAX_ALERTS = 3
@@ -112,6 +112,10 @@ def investigate(bridge, alert, at, start, deadline):
 
     for field, expr in rule.metrics:
         evidence[field] = read(field, lambda: measurements(bridge.instant(expr, at)))
+    if alert["signal"] == "queue_pressure":
+        _, gap = queue_snapshot(evidence)
+        if gap:
+            gaps.append(gap)
     if alert["signal"] == "error_rate" and len(evidence["requests_5m"]) == len(evidence["errors_5m"]) == 1:
         requests = evidence["requests_5m"][0]["value"]
         if requests:

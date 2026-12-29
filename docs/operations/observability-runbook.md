@@ -134,7 +134,7 @@ python3 investigate.py --state-dir /var/lib/wotb-health/state
 3. 将 `wotb-health.service` 和 `wotb-health.timer` 安装到 `/etc/systemd/system/`，`journald@wotb-health.conf` 安装到 `/etc/systemd/`。执行 `systemd-analyze verify /etc/systemd/system/wotb-health.{service,timer}` 和 `systemctl daemon-reload`。任务使用动态用户和独立的私有状态子目录，拒绝直接访问 Docker socket、回环及私网数据源，DNS 例外为 127.0.0.53。验证网络限制生效后，先执行 `systemctl start wotb-health.service` 并核对报告。
 4. 完成下文演练后执行 `systemctl enable --now wotb-health.timer`。用 `systemctl list-timers wotb-health.timer` 查下一轮，用 `journalctl --namespace=wotb-health -u wotb-health.service -o cat` 查内部报告。日志按天轮转，保留目标为 7 天、32 MiB，禁用 syslog 转发。启动失败另查系统日志。停用时执行 `systemctl disable --now wotb-health.timer` 并停止在途服务。
 
-**模型判断。** 仅当配置 `WOTB_HEALTH_OPENAI_KEY_FILE` 且本轮有新调查时，将最多三个告警合并为一次 [OpenAI Responses 结构化输出](https://developers.openai.com/api/docs/guides/structured-outputs) 请求。仅传固定告警字段、窗口、阈值、数值、普通事件分类计数、版本核验状态计数及缺口。原始日志、主机标识、revision 和 digest 留在内部。固定模型 `gpt-4.1-mini-2025-04-14`，关闭工具和响应存储，禁止重定向与重试。模型不能触发查询或修复。
+**模型判断。** 仅当配置 `WOTB_HEALTH_OPENAI_KEY_FILE` 且本轮有新调查时，将最多三个告警合并为一次 [OpenAI Responses 结构化输出](https://developers.openai.com/api/docs/guides/structured-outputs) 请求。仅传固定告警字段、窗口、阈值、数值、普通事件分类计数、版本核验状态计数及缺口。排队信号先按同一抓取目标配对等待数和执行数，再移除目标标识。缺失、重复或目标集合不一致时不发送该组数值。实测未见同一目标同时满足两个条件时也标记证据缺口。原始日志、主机标识、revision 和 digest 留在内部。固定模型 `gpt-4.1-mini-2025-04-14`，关闭工具和响应存储，禁止重定向与重试。模型不能触发查询或修复。
 
 每轮请求体上限 8192 字节，最多 1200 个输出 token，子进程限时 15 秒，剩余时间不足 17 秒时跳过。持锁在发送前记账，同一状态目录滚动 24 小时最多 12 次尝试，失败也计入。不要清空 `model-attempts.json` 重置配额。项目级费用预算由 OpenAI 项目管理员另行管理。报告的 `model.status` 记录耗尽、拒绝、超时或响应异常，成功时附输入与输出 token 数。各项 `model_analysis` 是供人工核对的建议，有证据缺口时仅接受低置信度。模型失败保留确定性报告和冷却状态，不把建议作为执行指令。
 

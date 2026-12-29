@@ -10,7 +10,7 @@ from unittest.mock import patch
 import openai_analysis as ai
 from health_contract import private_credential
 from investigate import enrich, run_round
-from test_investigate import Bridge, NOW, firing
+from test_investigate import Bridge, NOW, firing, sample
 
 
 def response(**changes):
@@ -173,3 +173,45 @@ class ModelTest(unittest.TestCase):
         enrich(report, self.directory, time.monotonic() + 60)
         self.assertEqual([i["model_analysis"]["conclusion"] for i in items], ["排队", "第二项"])
         self.run.assert_called_once()
+
+    def queue_case(self, running, depths=(("A", 2), ("B", 0))):
+        original = self.bridge.instant
+
+        def instant(expr, at):
+            for field, pairs in (("queue_depth", depths), ("in_flight", running)):
+                if field in expr:
+                    return [sample({"instance": name}, value) for name, value in pairs]
+            return original(expr, at)
+
+        with patch.object(self.bridge, "instant", side_effect=instant):
+            report, _ = run_round(self.bridge, {}, NOW, time.monotonic() + 60)
+        item, = report["investigations"]
+        body = ai.request_body([item])
+        for row in item["measurements"]["queue_depth"]:
+            if "target" in row:
+                self.assertNotIn(row["target"].encode(), body)
+        return item, body
+
+    def test_queue_pairing_survives_reordering_and_detects_split_pressure(self):
+        same, body = self.queue_case([("A", 1), ("B", 0)])
+        _, reordered = self.queue_case([("B", 0), ("A", 1)])
+        split, opposite = self.queue_case([("B", 1), ("A", 0)])
+        self.assertEqual(body, reordered)
+        self.assertNotEqual(body, opposite)
+        self.assertFalse(same["gaps"])
+        self.assertIn({"queue_depth": 2, "in_flight": 1}, ai.project(same)["measurements"]["workers"])
+        self.assertIn("queue:condition_not_observed", split["gaps"])
+        self.assertNotIn({"queue_depth": 2, "in_flight": 1}, ai.project(split)["measurements"]["workers"])
+        with self.assertRaises(ValueError):
+            ai.parse(response(confidence="medium"), [split])
+
+    def test_missing_duplicate_or_unmatched_queue_targets_fail_closed(self):
+        for running in [[("A", 1)], [("A", 1), ("C", 0)], [("A", 1), ("A", 0)], [("", 1)], []]:
+            with self.subTest(running=running):
+                item, body = self.queue_case(running)
+                self.assertEqual(item["confidence"], "partial")
+                self.assertEqual(ai.project(item)["measurements"]["workers"], [])
+                schema = json.loads(body)["text"]["format"]["schema"]["properties"]["alert_0"]
+                self.assertEqual(schema["properties"]["confidence"]["enum"], ["low"])
+                with self.assertRaises(ValueError):
+                    ai.parse(response(confidence="medium"), [item])

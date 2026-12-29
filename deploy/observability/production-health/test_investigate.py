@@ -44,7 +44,7 @@ class Bridge:
             return self.alerts
         if expr.startswith("(wotb_deployment_timestamp_seconds"):
             return [fact()]
-        return [sample({}, 24)]
+        return [sample({"instance": "internal-host:8080"}, 24)]
 
     def logs(self, service, start, end):
         self.calls.append("logs")
