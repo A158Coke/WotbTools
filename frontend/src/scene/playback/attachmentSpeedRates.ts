@@ -1,5 +1,5 @@
 import type { InstancedBufferGeometry } from 'three'
-import { curveValue, validAlphaSegments, type AlphaSegments } from './attachmentAlphaCurve.js'
+import { validAlphaSegments, type AlphaSegments } from './attachmentAlphaCurve.js'
 import { hash } from './attachmentParticleBirths.js'
 import { boundedRate, pair, particlesEntry } from './ambientParticleSchema.js'
 import type { AmbientParticles } from './ambientParticles.js'
@@ -93,44 +93,115 @@ function gcd(a: bigint, b: bigint) {
   return a
 }
 
-// A constant base rate still varies at speed writes. Keep the credit in
-// integer units of a birth. Rebase only on a change, never round a partial
-// segment before adding the next one. The rate cap allows one birth per tick.
-function constantBirth(keys: AlphaSegments['keys'], rate: number) {
-  const points = keys.flatMap(([speed, gain]) => [speed, gain])
-  let previous = -1
-  let credit = 0n, step = 0n, limit = 1n
-  return (speed: number) => {
-    const kmh = Math.min(speed, 50)
-    if (previous !== kmh) {
-      // Compare in exact km/h, including the normalization of the authored
-      // stops. Rounding a breakpoint first can move a birth by one step.
-      const [unit, v, base, ...stops] = integerUnits([kmh, rate, ...points])
-      let i = 0
-      while (i + 4 < stops.length && v > stops[i + 2] * 50n) i += 2
-      const x = stops[i] * 50n, end = stops[i + 2] * 50n
-      const at = v < end ? v : end
-      const numerator = base * ((end - at) * stops[i + 1] + (at - x) * stops[i + 3])
-      const denominator = (end - x) * unit * unit * BigInt(particleHz)
-      const common = gcd(limit, denominator)
-      step = numerator * (limit / common)
-      credit *= denominator / common
-      limit *= denominator / common
-      previous = kmh
-    }
-    credit += step
-    if (credit < limit) return false
-    credit -= limit
-    return true
+const hz = BigInt(particleHz)
+const randomScale = 1n << 32n
+
+function speedGain(points: number[], speed: number) {
+  const [unit, v, ...stops] = integerUnits([speed, ...points])
+  let i = 0
+  while (i + 4 < stops.length && v > stops[i + 2] * 50n) i += 2
+  const x = stops[i] * 50n, end = stops[i + 2] * 50n
+  const at = v < end ? v : end
+  return {
+    value: (end - at) * stops[i + 1] + (at - x) * stops[i + 3],
+    divisor: (end - x) * unit,
   }
 }
 
-function scaledRate(keys: AlphaSegments['keys'], kmh: number, rate: number) {
-  const next = keys.findIndex(key => key[0] * 50 > kmh)
-  if (next < 0) return rate
-  const [x, y] = keys[next - 1]
-  const [end, value] = keys[next]
-  return rate * y + rate * (value - y) * (kmh - x * 50) / ((end - x) * 50)
+// Compile one polynomial per authored span. Each value is an integer in
+// units of 1/divisor. A tick at the next key already belongs to that key.
+function rateSegment(line: AlphaSegments, index: number) {
+  const [start, from, outgoing, incoming] = line.keys[index]
+  const next = line.keys[index + 1]
+  const [unit, x, y, out, into, end, to] = integerUnits([start, from, outgoing, incoming, next?.[0] ?? 0, next?.[1] ?? 0])
+  const until = next ? Number((end * hz + unit - 1n) / unit) : Infinity
+  if (!next || line.hold[index]) return { until, divisor: unit, fixed: y, at: (_tick: number) => y }
+
+  const width = (end - x) * hz
+  const delta = to - y
+  const secant = (next[1] - from) / (next[0] - start)
+  // The exporter encodes linear keys using the same secant twice. Use
+  // the endpoints themselves, rather than the rounded exported slope.
+  if (outgoing === secant && incoming === secant) {
+    const intercept = width * y - x * hz * delta
+    return { until, divisor: width * unit, at: (tick: number) => intercept + BigInt(tick) * unit * delta }
+  }
+
+  // Hermite coefficients for z = (time - start) / span, evaluated with
+  // the same denominator for every tick of this span.
+  const span = end - x
+  const a = span * (out + into) - 2n * unit * delta
+  const b = (3n * unit * delta - span * (2n * out + into)) * width
+  const c = span * out * width * width
+  const d = y * unit * width ** 3n
+  return {
+    until, divisor: unit * unit * width ** 3n,
+    at(tick: number) {
+      const offset = BigInt(tick) * unit - x * hz
+      return ((a * offset + b) * offset + c) * offset + d
+    },
+  }
+}
+
+function rateCursor(line: AlphaSegments) {
+  let index = 0, segment = rateSegment(line, index)
+  return (tick: number) => {
+    while (tick >= segment.until) segment = rateSegment(line, ++index)
+    return segment
+  }
+}
+
+// Most long effects spend nearly the whole cycle on their final key.
+// Precompute its contribution instead of rescaling it on every seek step.
+function weighted(segment: ReturnType<typeof rateSegment>, scale: bigint) {
+  if (!scale || segment.fixed !== undefined) {
+    const value = (segment.fixed ?? 0n) * scale
+    return () => value
+  }
+  return (tick: number) => segment.at(tick) * scale
+}
+
+// The rate cap permits at most one birth per tick. Only rebase the
+// fractional carry on a speed or segment change, never round it away.
+function birthClock(row: Input) {
+  const points = row.speedModifier.keys.flatMap(([speed, gain]) => [speed, gain])
+  const base = rateCursor(row.countSegments)
+  const variation = row.countVariation ? rateCursor(row.countVariationSegments) : undefined
+  let previous = -1
+  let credit = 0n, limit = 1n
+  let fixed: (tick: number) => bigint
+  let jitter: ((tick: number) => bigint) | undefined
+  let rate: ReturnType<typeof rateSegment> | undefined
+  let spread: ReturnType<typeof rateSegment> | undefined
+  return (speed: number, tick: number) => {
+    const kmh = Math.min(speed, 50)
+    const next = base(tick), change = variation?.(tick)
+    if (kmh !== previous || next !== rate || change !== spread) {
+      rate = next
+      spread = change
+      previous = kmh
+      const gain = speedGain(points, kmh)
+      const amplitude = spread ? spread.divisor * randomScale : 1n
+      const divisor = gain.divisor * hz * rate.divisor * amplitude
+      const common = gcd(limit, divisor)
+      const scale = gain.value * (limit / common)
+      fixed = weighted(rate, scale * amplitude)
+      jitter = spread && scale ? weighted(spread, scale * rate.divisor) : undefined
+      credit *= divisor / common
+      limit *= divisor / common
+    }
+    credit += fixed(tick)
+    if (jitter) {
+      // hash is an unsigned 32-bit draw divided by 2^32. Keep its ordinal
+      // even on a zero-variation segment or while the vehicle is stopped.
+      const draw = BigInt(hash(tick - 1) * 2 ** 32)
+      credit += jitter(tick) * draw
+    }
+    if (credit < limit && credit > -limit) return false
+    const born = credit >= limit
+    credit %= limit
+    return born
+  }
 }
 
 function speedWindow(row: Input, history: SpeedHistory) {
@@ -141,17 +212,16 @@ function speedWindow(row: Input, history: SpeedHistory) {
   // guard against single precision rounding of the shader's local time.
   const initial = new Float32Array(Math.ceil(life * particleHz) + 2)
   const births: number[] = []
-  let epoch = -1, tick = 0, remainder = 0, cursor = 0, first = -1, size = -1
+  let epoch = -1, tick = 0, cursor = 0, first = -1, size = -1
 
-  const constant = row.countSegments.keys.length === 1 && !row.countVariation
-  let emit: ReturnType<typeof constantBirth> | undefined
+  let emit: ReturnType<typeof birthClock>
 
   function advance(origin: number, until: number) {
     if (origin !== epoch) {
       epoch = origin
       births.length = 0
-      remainder = cursor = 0
-      emit = constant ? constantBirth(row.speedModifier.keys, row.countSegments.keys[0][1]) : undefined
+      cursor = 0
+      emit = birthClock(row)
       tick = completedTicks(start)
       first = -1
     }
@@ -161,15 +231,7 @@ function speedWindow(row: Input, history: SpeedHistory) {
       const t = ++tick / particleHz
       while (cursor + 1 < history.length && history[cursor + 1][0] <= origin + t) cursor++
       const kmh = Math.abs(history[cursor][1])
-      if (emit) {
-        if (emit(kmh)) births.push(t)
-      } else {
-        const rate = curveValue(row.countSegments, t) + hash(tick - 1) * curveValue(row.countVariationSegments, t)
-        remainder += scaledRate(row.speedModifier.keys, kmh, rate)
-        const count = Math.trunc(remainder / particleHz)
-        remainder -= count * particleHz
-        if (count > 0) births.push(t)
-      }
+      if (emit(kmh, tick)) births.push(t)
     }
   }
   return {

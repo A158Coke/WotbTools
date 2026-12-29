@@ -1,7 +1,6 @@
 import * as THREE from 'three'
 import { hash } from '../../src/scene/playback/attachmentParticleBirths.ts'
 import { comparePixels } from './particle-submission.js'
-import { rateAt } from './particle-birth-audit.js'
 
 // Every nonnegative binary64 input is an integer multiple of 2^-1074.
 // Read the stored significand directly, independently of the runtime's
@@ -15,18 +14,32 @@ function units(value) {
   return (leading + (bits & (leading - 1n))) << (exponent - 1n)
 }
 
-function constantTimes(row, speed) {
-  const [start, end] = row.birthWindow
+function gcd(a, b) {
+  while (b) [a, b] = [b, a % b]
+  return a
+}
+
+function lcm(a, b) {
+  return a / gcd(a, b) * b
+}
+
+function speedGain(row, speed) {
   const keys = row.speedModifier.keys.map(([x, y]) => [units(x) * 50n, units(y)])
   const v = units(Math.abs(speed))
   const right = keys.findIndex(([x]) => x > v)
-  const rate = units(row.countSegments.keys[0][1])
-  let numerator = rate, denominator = 60n * unit
-  if (right > 0) {
-    const [x, y] = keys[right - 1], [next, gain] = keys[right]
-    numerator *= (next - x) * y + (v - x) * (gain - y)
-    denominator *= (next - x) * unit
-  }
+  if (right < 0) return [1n, 1n]
+  const [x, y] = keys[right - 1], [next, gain] = keys[right]
+  const numerator = (next - x) * y + (v - x) * (gain - y)
+  const denominator = (next - x) * unit
+  const common = gcd(numerator, denominator)
+  return [numerator / common, denominator / common]
+}
+
+function constantTimes(row, speed) {
+  const [start, end] = row.birthWindow
+  const [gain, divisor] = speedGain(row, speed)
+  const numerator = units(row.countSegments.keys[0][1]) * gain
+  const denominator = 60n * unit * divisor
   if (numerator === 0n) return []
   // Solve the first eligible tick of birth n directly. Keep the original
   // component grid and compare seconds so a neighboring endpoint stays out.
@@ -44,20 +57,72 @@ function constantTimes(row, speed) {
   return times
 }
 
+// Decode once, then sample the original Bernstein controls directly on the
+// rational tick grid. All of a curve's segments share one denominator, so
+// neither the cursor nor the size of the balance depends on the tick count.
+function rateTable({ keys, hold }) {
+  const raw = keys.map(key => key.map(x => x < 0 ? -units(x) : units(x)))
+  const common = raw.flat().reduce((a, b) => gcd(a, b < 0n ? -b : b), unit)
+  const scale = unit / common
+  const points = raw.map(key => key.map(x => x / common))
+  const parts = points.map(([x, y, out, incoming], i) => {
+    const start = x * 60n
+    if (hold[i] || !points[i + 1]) return { start, divisor: scale, at: () => y }
+    const [end, z] = points[i + 1]
+    const span = end - x, width = span * 60n
+    const [a, from, m, n] = keys[i]
+    const [b, to] = keys[i + 1]
+    // Linear segments carry the same rounded secant twice on the left key.
+    if (m === n && m === (to - from) / (b - a)) {
+      return { start, divisor: width * scale, at: u => (width - u) * y + u * z }
+    }
+    // Keep the factor of three from the two inner Bernstein weights in
+    // the controls, avoiding any rounding of the exported tangent / 3.
+    const p0 = y * scale, p3 = z * scale
+    const p1 = 3n * p0 + span * out, p2 = 3n * p3 - span * incoming
+    return {
+      start, divisor: width ** 3n * scale ** 2n,
+      at(u) {
+        const v = width - u
+        return v * v * (v * p0 + u * p1) + u * u * (v * p2 + u * p3)
+      },
+    }
+  })
+  const divisor = parts.reduce((d, part) => lcm(d, part.divisor), 1n)
+  const factors = parts.map(part => divisor / part.divisor)
+  let index = 0
+  return {
+    divisor,
+    sample(tick) {
+      const t = BigInt(tick) * scale
+      while (index + 1 < parts.length && parts[index + 1].start <= t) index++
+      return parts[index].at(t - parts[index].start) * factors[index]
+    },
+  }
+}
+
 export function referenceSpeedBirths(row, kmh) {
   if (!row.countVariation && row.countSegments.keys.length === 1) return constantTimes(row, kmh)
   const [start, end] = row.birthWindow
-  const gain = rateAt(row.speedModifier, Math.abs(kmh) / 50)
+  const [gain, divisor] = speedGain(row, kmh)
+  if (!gain) return []
+  const base = rateTable(row.countSegments)
+  const spread = row.countVariation ? rateTable(row.countVariationSegments) : undefined
+  const draws = 2 ** 32
+  const randomDivisor = spread ? spread.divisor * BigInt(draws) : 1n
+  const scale = lcm(base.divisor, randomDivisor)
+  const fixed = gain * (scale / base.divisor), random = gain * (scale / randomDivisor)
+  const cost = 60n * divisor * scale
   const times = []
-  let balance = 0
+  let balance = 0n
   for (let tick = 1; tick / 60 <= end; tick++) {
     const t = tick / 60
     if (t <= start) continue
-    const rate = rateAt(row.countSegments, t) + rateAt(row.countVariationSegments, t) * hash(tick - 1)
-    balance += gain * rate
-    const count = Math.trunc(balance / 60)
-    balance -= 60 * count
-    for (let i = 0; i < count; i++) times.push(t)
+    balance += fixed * base.sample(tick)
+    if (spread) balance += random * spread.sample(tick) * BigInt(hash(tick - 1) * draws)
+    const count = balance / cost
+    balance %= cost
+    for (let i = 0n; i < count; i++) times.push(t)
   }
   return times
 }

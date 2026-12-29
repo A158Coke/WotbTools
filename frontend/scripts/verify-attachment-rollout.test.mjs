@@ -474,6 +474,12 @@ it('checks garage anchor, effect ownership, coverage diagnostics and old static 
   await expect(verifyGarages(candidate)).rejects.toThrow()
 })
 
+const previous = x => {
+  const value = new Float64Array([x])
+  new BigUint64Array(value.buffer)[0]--
+  return value[0]
+}
+
 it.each([43, 49])('checks the exact closing tick with an independent %i/s speed reference', rate => {
   const last = rate / 64
   const row = {
@@ -482,11 +488,6 @@ it.each([43, 49])('checks the exact closing tick with an independent %i/s speed 
     countSegments: { keys: [[0, rate, 0, 0]], hold: [0] },
     countVariationSegments: { keys: [[0, 0, 0, 0]], hold: [0] },
   }
-  const previous = x => {
-    const value = new Float64Array([x])
-    new BigUint64Array(value.buffer)[0]--
-    return value[0]
-  }
   const times = [2, 4, 6, 8, 10, 12, 14, 15].map(i => i / 60)
   expect(referenceSpeedBirths(row, 25)).toEqual(times)
   expect(referenceSpeedBirths(row, previous(25))).toEqual(times.slice(0, -1))
@@ -494,4 +495,71 @@ it.each([43, 49])('checks the exact closing tick with an independent %i/s speed 
   expect(referenceSpeedBirths(row, 0)).toEqual([])
   expect(referenceSpeedBirths({ ...row, birthWindow: [1 / 60, 16 / 60] }, -25))
     .toEqual([3, 5, 7, 9, 11, 13, 15, 16].map(i => i / 60))
+})
+
+function referenceRow(keys, cutoff = .5, hold = keys.map(() => 0)) {
+  return {
+    countVariation: 0, birthWindow: [0, .25],
+    countSegments: { keys, hold },
+    speedModifier: { keys: [[0, 0, 1 / cutoff, 1 / cutoff], [cutoff, 1, 0, 0]], hold: [0, 0] },
+    countVariationSegments: { keys: [[0, 0, 0, 0]], hold: [0] },
+  }
+}
+
+it.each([
+  [10, 25, .75, [7, 12, 15]],
+  [12, 27, .5, [5, 8, 11, 13, 15]],
+  [43, 43, 43 / 64, [2, 4, 6, 8, 10, 12, 14, 15]],
+  [49, 49, 49 / 64, [2, 4, 6, 8, 10, 12, 14, 15]],
+])('checks the independent multikey reference from %i to %i', (from, to, cutoff, ticks) => {
+  const line = last => {
+    const slope = (last - from) / .25
+    return referenceRow([[0, from, slope, slope], [.25, last, 0, 0]], cutoff)
+  }
+  const times = ticks.map(i => i / 60)
+  expect(referenceSpeedBirths(line(to), 25)).toEqual(times)
+  expect(referenceSpeedBirths(line(to), -25)).toEqual(times)
+  expect(referenceSpeedBirths(line(to), previous(25))).toEqual(times.slice(0, -1))
+  expect(referenceSpeedBirths(line(previous(to)), 25)).toEqual(times.slice(0, -1))
+})
+
+it('compares held keys with the exact tick and honors the last key at equality', () => {
+  // The binary64 value .1 is just after 6/60. The final key at .25 is exactly 15/60.
+  const row = referenceRow([[0, 60, 0, 0], [.1, 0, 0, 0], [.25, 60, 0, 0]], .5, [1, 1, 0])
+  expect(referenceSpeedBirths(row, 25)).toEqual([1, 2, 3, 4, 5, 6, 15].map(i => i / 60))
+})
+
+it('integrates cubic rates with signed controls and truncates negative credit toward zero', () => {
+  const smooth = referenceRow([[0, 12, 0, 0], [.25, 27, 0, 0]])
+  expect(referenceSpeedBirths(smooth, 25)).toEqual([5, 8, 11, 13, 15].map(i => i / 60))
+  // Controls -60, -60 give -180*i*(15-i)/225. After 15 ticks the credit is -448 mod 60.
+  const dip = referenceRow([[0, 0, -720, 720], [.25, 0, 0, 0], [.26, 40, 0, 0]], .5, [0, 1, 0])
+  expect(referenceSpeedBirths({ ...dip, birthWindow: [0, .4] }, 25))
+    .toEqual([18, 19, 21, 22, 24].map(i => i / 60))
+})
+
+it('keeps every bit of the variation draw and does not round a lower input up to a birth', () => {
+  // The first draw is 2328593439/2^32. Only the first of the two ticks has a variation.
+  const base = 30 - 15 * 2328593439 / 2 ** 33
+  const row = { ...referenceRow([[0, base, 0, 0]]), birthWindow: [0, 2 / 60], countVariation: 15 }
+  const withDraw = width => ({ ...row, countVariationSegments: {
+    keys: [[0, width, 0, 0], [1 / 32, 0, 0, 0]], hold: [1, 0],
+  } })
+  expect(referenceSpeedBirths(withDraw(15), 25)).toEqual([2 / 60])
+  expect(referenceSpeedBirths(withDraw(previous(15)), 25)).toEqual([])
+})
+
+it('keeps the original draw index when variation starts after a deterministic segment', () => {
+  const row = {
+    ...referenceRow([[0, 10, 60, 60], [.25, 25, 0, 0]], .75),
+    birthWindow: [0, .5], countVariation: 15,
+    countVariationSegments: { keys: [[0, 0, 0, 0], [.26, 15, 0, 0]], hold: [1, 0] },
+  }
+  expect(referenceSpeedBirths(row, 25)).toEqual([7, 12, 15, 18, 22, 24, 27, 30].map(i => i / 60))
+})
+
+it('keeps the carry across successive linear spans and a rounded secant', () => {
+  const row = referenceRow([[0, 6, 4 / 3, 4 / 3], [.75, 7, 12, 12], [1, 10, 0, 0]])
+  expect(referenceSpeedBirths({ ...row, birthWindow: [0, 1] }, 25))
+    .toEqual([10, 20, 29, 38, 46, 54, 60].map(i => i / 60))
 })

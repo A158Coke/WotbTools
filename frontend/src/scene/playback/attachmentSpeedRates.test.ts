@@ -221,3 +221,79 @@ it('does not round the modifier stop to km/h before testing a boundary', () => {
     built.geometry.dispose()
   }
 })
+
+function curveWindow(from: number, to: number, cutoff: number, mode = 'linear') {
+  const slope = mode === 'linear' ? 4 * (to - from) : 0
+  const countSegments = { keys: [[0, from, slope, slope], [.25, to, 0, 0]], hold: [Number(mode === 'hold'), 0] }
+  const speedModifier = { keys: [[0, 0, 1 / cutoff, 1 / cutoff], [cutoff, 1, 0, 0]], hold: [0, 0] }
+  return { ...row, birthWindow: [0, .25], count: Math.max(from, to), speedModifier, countSegments }
+}
+
+function sampleBirths(input: ReturnType<typeof curveWindow>, history: SpeedHistory, times: number[]) {
+  const [[entry, plan]] = speedWindows({ schema: 1, layers: [input] }, history)
+  const built = buildParticleGeometry(entry, plan.initial)
+  const sample = plan.bind(built.geometry, built.refill)
+  try {
+    return times.map(t => {
+      sample(t)
+      return Array.from({ length: built.geometry.instanceCount }, (_, i) =>
+        Math.round(built.geometry.getAttribute('aState').getX(i) * 60))
+    })
+  } finally {
+    built.geometry.dispose()
+  }
+}
+
+it.each([
+  [12, 27, .5, [5, 8, 11, 13, 15]],
+  [10, 25, .75, [7, 12, 15]],
+  [43, 43, 43 / 64, [2, 4, 6, 8, 10, 12, 14, 15]],
+  [49, 49, 49 / 64, [2, 4, 6, 8, 10, 12, 14, 15]],
+] as const)('does not lose the final birth when the source rate goes from %i to %i', (a, b, cutoff, all) => {
+  const first = all.slice(0, -1)
+  const times = [adjacent(.25, -1n), .25, 1000, .01, .25, 1000.25, .25]
+  const curve = curveWindow(a, b, cutoff)
+  expect(sampleBirths(curve, [[0, 25]], times)).toEqual([first, all, all, [], all, all, all])
+  expect(sampleBirths(curve, [[0, adjacent(25, -1n)]], [.25])).toEqual([first])
+  const low = curveWindow(a, adjacent(b, -1n), cutoff)
+  expect(sampleBirths(low, [[0, 25]], [.25])).toEqual([first])
+})
+
+it('honors held jumps and curved segments without rounding the last step', () => {
+  const held = curveWindow(10, 40, .5, 'hold')
+  expect(sampleBirths(held, [[0, 50]], [.25])).toEqual([[6, 12, 15]])
+  // Smoothstep samples on opposite sides sum to 12 + 27. The final 27
+  // makes the 15-tick total exactly 300, including a zero derivative at each end.
+  const cubic = curveWindow(12, 27, .5, 'cubic')
+  const [before, end] = sampleBirths(cubic, [[0, 50]], [14 / 60, .25])
+  expect(before).toHaveLength(4)
+  expect(end).toEqual([...before, 15])
+})
+
+it('carries a changing rate across speed writes, key transitions, stops and rewinds', () => {
+  const triangle = { ...curveWindow(12, 27, .75), birthWindow: [0, .5], life: 1,
+    countSegments: { keys: [[0, 12, 60, 60], [.25, 27, -60, -60], [.5, 12, 0, 0]], hold: [0, 0, 0] } }
+  const all = [9, 13, 16, 20, 24, 30]
+  for (const delta of [-1n, 0n, 1n]) {
+    const history: SpeedHistory = [[0, 10], [adjacent(.1, delta), 25]]
+    const visible = delta > 0n ? [9, 13, 16, 20, 25] : all
+    const before = visible.filter(t => t < 30)
+    expect(sampleBirths(triangle, history, [adjacent(.5, -1n), .5, 0, .5])).toEqual([before, visible, [], visible])
+  }
+  expect(sampleBirths(triangle, [[0, 50]], [.5])).toEqual([[5, 8, 11, 13, 15, 18, 20, 23, 27]])
+  expect(sampleBirths(triangle, [[0, 25], [8 / 60, 0], [.2, -50]], [.5])).toEqual([[6, 13, 16, 18, 21, 24, 27]])
+  const held = { ...triangle, countSegments: {
+    keys: [[0, 10, 0, 0], [.25, 25, 0, 0], [.5, 10, 0, 0]], hold: [1, 0, 0],
+  } }
+  expect(sampleBirths(held, [[0, 25]], [.5])).toEqual([[9, 16, 20, 25]])
+  expect(sampleBirths(held, [[0, 10], [.1, 25]], [.5])).toEqual([[12, 17, 21, 28]])
+})
+
+it('keeps exact births when variation is enabled only in a later segment', () => {
+  const input = { ...curveWindow(12, 27, .5), birthWindow: [0, .5], countVariation: 12,
+    countVariationSegments: { keys: [[0, 0, 0, 0], [.25, 0, 48, 48], [.5, 12, 0, 0]], hold: [1, 0, 0] } }
+  const [end, before, repeated] = sampleBirths(input, [[0, 50]], [.5, .25, .5])
+  expect(before).toEqual([5, 8, 11, 13, 15])
+  expect(repeated).toEqual(end)
+  expect(end.length).toBeGreaterThan(before.length)
+})
