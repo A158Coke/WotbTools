@@ -56,6 +56,31 @@ it('accepts a signed linear axis and handles both poles of the cone', () => {
   }
 })
 
+it('preserves the transverse velocity of small nonaxial directions on both sides of the cone', () => {
+  const speeds = (x: number, y: number, z: number) => {
+    const p = row()
+    p.speed = 1e6
+    for (const [i, v] of [x, y, z].entries()) {
+      p.detachedBurst!.direction[i] = { keys: [[0, v, 0, 0]], hold: [0] }
+    }
+    expect(particlesEntry(p)).toBe(true)
+    const { geometry } = buildParticleGeometry(p)
+    try {
+      const motion = geometry.getAttribute('aMotion')
+      const v = new THREE.Vector3().fromBufferAttribute(motion, 0).multiplyScalar(motion.getW(0))
+      expect(v.x).toBeCloseTo(x * p.speed, 6)
+      expect(v.y).toBeCloseTo(y * p.speed, 6)
+      expect(v.z).toBeCloseTo(z * p.speed, 6)
+    } finally { geometry.dispose() }
+  }
+  for (const sign of [-1, 1]) {
+    speeds(.9e-6, 0, sign * 1.1e-6)
+    speeds(-.5e-6, .7e-6, sign * 1.1e-6)
+    // acos(z / length) rounds this to an exact pole even with a nonzero projection.
+    speeds(.001e-6, -.005e-6, sign)
+  }
+})
+
 function fixture() {
   const scene = new THREE.Group(), texture = new THREE.Texture()
   texture.minFilter = THREE.LinearFilter

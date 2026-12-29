@@ -23,7 +23,7 @@ export function placeDetachedBirths(
   const { poses, direction, variation } = p.detachedBurst!
   const motion = geometry.getAttribute('aMotion'), spawn = geometry.getAttribute('aSpawn')
   const stamps = new InstancedBufferAttribute(new Float32Array(births.length * 2), 2)
-  const rotation = new Quaternion(), axis = new Vector3(), vector = new Vector3()
+  const rotation = new Quaternion(), vector = new Vector3()
   for (const [i, { tick, initial }] of births.entries()) {
     const pose = poses[tick - 1]
     stamps.setXY(i, tick, initial)
@@ -36,10 +36,16 @@ export function placeDetachedBirths(
     const length = vector.length()
     if (length <= 1e-6) throw new Error('Missing emission direction')
     const { x, y, z } = vector
-    if (Math.abs(x) < 1e-6 && Math.abs(y) < 1e-6) {
+    const radial = Math.hypot(x, y)
+    if (radial === 0) {
       rotation.set(z < 0 ? 1 : 0, 0, 0, z < 0 ? 0 : 1)
     } else {
-      rotation.setFromAxisAngle(axis.set(-y, x, 0).normalize(), Math.acos(Math.min(1, Math.max(-1, z / length))))
+      // Rotate +Z onto the direction. Form the larger half-angle term
+      // from length + |z|, avoiding cancellation close to either pole.
+      const large = length + Math.abs(z)
+      const norm = Math.hypot(radial, large)
+      if (z >= 0) rotation.set(-y / norm, x / norm, 0, large / norm)
+      else rotation.set(-y / radial * (large / norm), x / radial * (large / norm), 0, radial / norm)
     }
     vector.fromBufferAttribute(motion, i).applyQuaternion(rotation)
     vector.applyQuaternion(rotation.fromArray(pose, 3).normalize())
