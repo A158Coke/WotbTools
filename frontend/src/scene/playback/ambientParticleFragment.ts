@@ -50,6 +50,10 @@ export const CURVE_GLSL = `
 
 export const ambientParticleFragment = (blend: ParticleBlend) => `
       uniform sampler2D uSprite;
+      #if RATE_FLOW
+        uniform sampler2D uFlow;
+        varying vec3 vFlowData;
+      #endif
       uniform sampler2D uFrameRects;
       uniform float uFrameCount;
       uniform float uHasBlendFrames;
@@ -79,8 +83,16 @@ export const ambientParticleFragment = (blend: ParticleBlend) => `
       void main() {
         if (vOpacity <= 0.0) discard;
         #include <logdepthbuf_fragment>
-        vec4 sprite = sampleFrame(vFrame);
-        if (uHasBlendFrames > 0.5) sprite = mix(sprite, sampleFrame(vNextFrame), vFrameBlend);
+        #if RATE_FLOW
+          // Full, untrimmed frame. Let the albedo sampler clamp both
+          // displaced reads, including positions outside the quad.
+          vec2 direction = texture2D(uFlow, vCornerUv).rg * 2.0 - 1.0;
+          vec4 sprite = mix(texture2D(uSprite, vCornerUv + direction * vFlowData.x),
+                            texture2D(uSprite, vCornerUv + direction * vFlowData.y), vFlowData.z);
+        #else
+          vec4 sprite = sampleFrame(vFrame);
+          if (uHasBlendFrames > 0.5) sprite = mix(sprite, sampleFrame(vNextFrame), vFrameBlend);
+        #endif
         vec3 color = uColor;
         if (uHasColorCurve > 0.5) {
           color = vec3(curveAt(uColorCurveR, vOverLife),

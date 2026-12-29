@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
+import { probeScenarioHost } from '../src/scene/playback/scenarioHost.ts'
 import { createScenarioTrace } from '../src/scene/playback/scenarioTrace.ts'
-import { compareBoundCases, compareScenario, eventTimes, hostCases } from './verify-scenario-batch.mjs'
+import { compareBoundCases, compareScenario, eventTimes, hostCases, missingHostInput } from './verify-scenario-batch.mjs'
 
 const scene = 'a'.repeat(64)
 const event = (at, ordinal, commands) => ({ at, owner: 7, entry: 'custom', ordinal, commands, draws: [] })
@@ -37,6 +38,28 @@ it('picks a reproducible stress case per channel without masking malformed host 
   }
   expect(hostCases(data, source, probe).map(r => r.vehicle)).toEqual([2, 3])
   expect(() => hostCases(data, source, () => { throw new Error('malformed') })).toThrow('malformed')
+})
+
+it('reports only absent replay evidence and validates damage against the selected vehicle', () => {
+  const source = { owner: 16, signals: ['PlayerHasDamageFromEnemy'], effectsSha256: scene, replaySha256: scene }
+  const data = { meta: { duration: 4 }, vehicles: [{ eid: 1, team: 1 }, { eid: 2, team: 2 }, { eid: 3, team: 1 }] }
+  const read = input => missingHostInput(input, source.signals) ?? hostCases(input, source, probeScenarioHost)
+  expect(read(data)).toBe('Missing damage events')
+  expect(read({ ...data, damage_events: [] })).toEqual([])
+  expect(() => read({ ...data, damage_events: null })).toThrow()
+  const damage = { victim_eid: 1, source_eid: 2, damage: 1, t: 1, cause: 0 }
+  expect(() => read({ ...data, damage_events: [{ ...damage, t: 5 }] })).toThrow()
+  const hits = [damage, { ...damage, damage: 0 }, { ...damage, source_eid: 3 }, { ...damage, t: 2 }]
+  expect(read({ ...data, damage_events: hits })).toEqual([{
+    until: 4, host: { ...source, vehicle: 1 }, events: [1, 2].map(at => ({ at, owner: 16, custom: source.signals[0] })),
+  }])
+  expect(missingHostInput(data, ['OnShoot'])).toBeUndefined()
+  expect(missingHostInput(data, [...source.signals, 'OnShoot'])).toBeUndefined()
+  const repairs = ['LeftTrackRestored', 'RightTrackRestored']
+  expect(missingHostInput(data, repairs)).toBe('Missing repair events')
+  expect(missingHostInput(data, [...repairs, repairs[0]])).toBeUndefined()
+  expect(missingHostInput(data, [...repairs, 'OnShoot'])).toBeUndefined()
+  expect(missingHostInput({ ...data, track_repair_events: [] }, repairs)).toBeUndefined()
 })
 
 it('keeps callback-only failures, recovered bindings and the exact missing observation distinct', () => {

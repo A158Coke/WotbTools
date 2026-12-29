@@ -3,6 +3,7 @@ import { sampleHeightBlend } from './shader-check-height-blend.js'
 import { sampleParticleDepth, verifyClearedBurst, verifyPulseSteps } from './shader-check-particle-depth.js'
 import { verifyMeshErosion } from './shader-check-mesh-erosion.js'
 import { verifyGarageFog } from './shader-check-garage-fog.js'
+import { verifyRateFlow } from './shader-check-rate-flow.js'
 import { verifyWorldForces } from './shader-check-world-forces.js'
 import {
   makeLightmappedMaterial, makeBlendLayerMaterial, makeSkyMaterial,
@@ -469,6 +470,7 @@ ambientScene.add(spriteMesh, flowSpriteMesh, curveSpriteMesh, particleMesh)
   built.push('mesh alpha erosion (normal + logdepth, ' + erosionChecks + ' samples)')
   const garageSamples = verifyGarageFog(renderer) + verifyGarageFog(logRenderer)
   built.push('garage fog (normal + logdepth, ' + garageSamples + ' samples)')
+  built.push('rate flow (normal + logdepth, ' + (verifyRateFlow(renderer) + verifyRateFlow(logRenderer)) + ' samples)')
   const worldChecks = verifyWorldForces(renderer) + verifyWorldForces(logRenderer)
   built.push('ordered world forces (normal + logdepth, ' + worldChecks + ' samples)')
   const heightBlend = [

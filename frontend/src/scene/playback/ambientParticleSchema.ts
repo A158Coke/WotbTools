@@ -194,13 +194,35 @@ function validSocketStretch(p: AmbientParticles) {
     && validSteadyStretch(p)
 }
 
+function validFlow(p: AmbientParticles) {
+  const flow = p.flow, warm = p.prewarm
+  const gravity = p.constantForces?.[0]
+  return !!flow && Number.isSafeInteger(p.texture) && p.texture >= 0
+    && Number.isSafeInteger(flow.texture) && flow.texture >= 0 && flow.texture !== p.texture
+    && [flow.speed, flow.strength].every(v => finite(v) && finite(Math.fround(v * 6)))
+    && p.frames.length === 1 && p.frames[0].every((v, i) => v === [0, 0, 1, 1, 0, 0, 1, 1][i])
+    && (p.blend === 'alpha' || p.blend === 'additive') && (p.orientation ?? 1) === 1
+    && (p.shape === 'rect' || p.shape === 'point') && p.clearOnRestart === true
+    && p.birthWindow?.[0] === 0 && p.birthWindow[1] === p.duration && p.duration <= 10000
+    && finite(warm) && warm >= p.life + p.lifeVariation && warm < p.duration
+    && Number.isInteger(warm * 30) && Number.isInteger(p.duration * 60)
+    && Number.isInteger(p.count) && 30 % p.count === 0 && Number.isInteger(warm * p.count)
+    && !p.countVariation && !p.speedVariation && p.constantForces?.length === 1 && gravity?.mode === 2
+    && gravity.power[0] !== 0 && gravity.power[1] === 0 && gravity.power[2] === 0
+    && gravity.window[0] === 0 && gravity.window[1] === p.duration
+    && [p.mapSingleCycle, p.layerLoop, p.spawnWindow, p.countSegments, p.distanceRate, p.velocityOverLife,
+      p.spinSegments, p.stretchVelocity, p.socketStretch, p.fresnel, p.startEvent, p.ignoreWorldScale,
+      p.frameFPS, p.randomFrameOnStart, p.blendFrames, p.animSpeedOverLife].every(v => v === undefined)
+}
+
 function validClear(p: AmbientParticles) {
-  if (p.clearOnRestart === undefined) return true
+  if (p.clearOnRestart === undefined) return p.flow === undefined
   if (p.clearOnRestart !== true || p.repeatCount !== undefined) return false
-  if (p.spawnWindow !== undefined) return p.birthWindow === undefined
+  if (p.spawnWindow !== undefined) return p.flow === undefined && p.birthWindow === undefined
   const drag = p.constantForces?.[0]
   if ([p.effectCues, p.forceCycle, p.wind, p.winds, p.frequencyWinds, p.simpleForce, p.particleGravity]
     .some(v => v !== undefined)) return false
+  if (p.flow !== undefined) return validFlow(p)
   if (!p.countSegments) return validSteadyStretch(p)
   return !!p.birthWindow
     && p.duration <= 1024 && p.constantForces?.length === 1 && drag?.mode === 1 && drag.window[0] === 0

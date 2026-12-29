@@ -7,7 +7,8 @@ import { windNoiseSize, type FrequencyWind } from '../particleWindNoise.js'
 import { mapParticleLoopBirths, type MapParticleLoop } from './mapParticleLoops.js'
 import { makeParticleMaterial } from './ambientParticleShaders.js'
 import * as THREE from 'three'
-import { disposeTexture, registerTextureDependency } from '../materialDispose.js'
+import { disposeTexture } from '../materialDispose.js'
+import { particleTextureLoader } from './particleTextures.js'
 import { matchesMapVariant } from '../variantFilter.js'
 import type { AlphaSegments } from './attachmentAlphaCurve.js'
 import type { ParsedGltf } from '../sceneryAssembly.js'
@@ -28,6 +29,7 @@ export interface AmbientParticles {
   turbulenceCurve?: AlphaSegments
   environmentFog?: true
   texture: number
+  flow?: { texture: number; speed: number; strength: number }
   shape: Shape
   position: Vec3
   frames: Frame[]
@@ -398,23 +400,12 @@ export async function buildAmbientParticles(
     if (!Number.isSafeInteger(instances) || instances <= 0 || instances > maxPerEmitter) continue
     candidates.push({ entry, orientations, window })
   }
-  const textures = new Map<number, Promise<THREE.Texture | null>>()
-  const loadTexture = (index: number) => {
-    let loading = textures.get(index)
-    if (!loading) {
-      loading = Promise.resolve()
-        .then(() => parser.getDependency('texture', index))
-        .then((texture) => {
-          if (texture instanceof THREE.Texture) registerTextureDependency(gltf.scene, texture)
-          return texture
-        })
-        .catch(() => null)
-      textures.set(index, loading)
-    }
-    return loading
-  }
+  const loadTexture = particleTextureLoader(gltf.scene, parser)
   // 并发预取所有候选粒子的去重纹理索引，保持首次出现顺序
-  for (const { entry } of candidates) loadTexture(entry.texture)
+  for (const { entry } of candidates) {
+    loadTexture(entry.texture)
+    if (entry.flow) loadTexture(entry.flow.texture)
+  }
   let remaining = MAX_SCENE_INSTANCES
   let builtEntries = 0
   for (const { entry, orientations, window } of candidates) {
@@ -433,11 +424,12 @@ export async function buildAmbientParticles(
     const createdMaterials: THREE.ShaderMaterial[] = []
     try {
       const texture = await loadTexture(entry.texture)
+      const flow = entry.flow && await loadTexture(entry.flow.texture)
       if (options.stale?.()) {
         disposeBuiltGroup(group, materials)
         return { group, materials }
       }
-      if (!texture) continue
+      if (!texture || (entry.flow && !flow)) continue
       const speed = speeds.get(entry)
       const built = buildParticleGeometry(entry, speed?.initial ?? window?.initial)
       geometry = built.geometry
@@ -451,7 +443,7 @@ export async function buildAmbientParticles(
         const material = makeParticleMaterial({
           ...entry, orientation, offset,
           forceCycle: mapForceCycle(entry, options.mapParticles === true),
-        }, texture, particleCycle(entry, instances), nestedPaths)
+        }, texture, particleCycle(entry, instances), nestedPaths, flow)
         bindEffectCues(material, entry)
         if (sample) bindParticleWindow(material, sample)
         if (speedPhase) {
