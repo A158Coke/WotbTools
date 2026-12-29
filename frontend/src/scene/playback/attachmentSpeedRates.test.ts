@@ -139,3 +139,64 @@ it('uses one component clock across non-grid layer windows, with independent rem
   expect(built.geometry.getAttribute('aState').getX(0)).toBe(Math.fround(436 / 60))
   built.geometry.dispose()
 })
+
+function adjacent(x: number, delta: bigint) {
+  const value = new Float64Array([x])
+  const bits = new BigUint64Array(value.buffer)
+  bits[0] += delta
+  return value[0]
+}
+
+it('keeps the exact cross-speed remainder on either side of the last tick', () => {
+  for (const end of [1, 1.5]) for (const delta of [-1n, 0n, 1n]) {
+    const history: SpeedHistory = [[0, 10], [56 / 60, adjacent(25, delta)]]
+    const [[entry, plan]] = speedWindows({ schema: 1, layers: [{ ...row, birthWindow: [0, end] }] }, history)
+    const built = buildParticleGeometry(entry, plan.initial)
+    const sample = plan.bind(built.geometry, built.refill)
+    const births = (t: number) => {
+      sample(t)
+      return Array.from({ length: built.geometry.instanceCount }, (_, i) =>
+        Math.round(built.geometry.getAttribute('aState').getX(i) * 60))
+    }
+    const expected = delta < 0n ? [23, 45] : [23, 45, 60]
+    expect(births(adjacent(1, -1n))).toEqual([23, 45])
+    expect(births(1)).toEqual(expected)
+    expect(births(61 / 60)).toEqual(delta < 0n && end > 1 ? [23, 45, 61] : expected)
+    expect(births(1)).toEqual(expected)
+    expect(births(.25)).toEqual([])
+    expect(births(1)).toEqual(expected)
+    // On restart the last written speed persists, the fractional balance does not.
+    expect(births(1000.1)).toEqual([])
+    expect(births(1)).toEqual(expected)
+    built.geometry.dispose()
+  }
+})
+
+it('keeps the same credit across modifier segments, stops and saturated reverse speeds', () => {
+  const slope = .5 / .75
+  const speedModifier = { keys: [[0, 0, 2, 2], [.25, .5, slope, slope], [1, 1, 0, 0]], hold: [0, 0, 0] }
+  // At 10, 25 and >=50 km/h, the exact gains are 6/15, 10/15 and 15/15.
+  const inputs = [[10, 6], [25, 10], [0, 0], [-100, 15], [-25, 10], [-10, 6]]
+  const history: [number, number][] = [[0, 0]]
+  const expected: number[] = []
+  let credit = 0
+  for (let i = 1; i <= 600; i++) {
+    const [kmh, gain] = inputs[i % inputs.length]
+    history.push([i / 60, kmh])
+    credit += gain
+    if (credit >= 90) {
+      expected.push(i)
+      credit -= 90
+    }
+  }
+  const [[entry, plan]] = speedWindows({ schema: 1, layers: [{ ...row, speedModifier }] }, history)
+  const built = buildParticleGeometry(entry, plan.initial)
+  const sample = plan.bind(built.geometry, built.refill)
+  const state = built.geometry.getAttribute('aState')
+  for (const tick of [600, 99, 455, 1, 599, 600]) {
+    sample(tick / 60)
+    const actual = Array.from({ length: built.geometry.instanceCount }, (_, i) => Math.round(state.getX(i) * 60))
+    expect(actual).toEqual(expected.filter(t => t <= tick).slice(-state.count))
+  }
+  built.geometry.dispose()
+})

@@ -71,8 +71,55 @@ function upperBound(values: number[], origin: number, t: number) {
   return left
 }
 
-// The speed modifier is a piecewise straight line. Retain the ratio
-// until after multiplying by elapsed ticks, e.g. 9 * 10 * 25 / 37.5 = 60.
+// Express the original binary numbers as integers with a shared denominator.
+// Multiplication by two is exact. Scale each value separately so a subnormal
+// speed cannot overflow the larger inputs while aligning them.
+function integerUnits(values: number[]) {
+  let shift = 0
+  const parts = values.map(value => {
+    let bits = 0
+    while (!Number.isInteger(value)) {
+      value *= 2
+      bits++
+    }
+    shift = Math.max(shift, bits)
+    return { value: BigInt(value), bits }
+  })
+  return [1n << BigInt(shift), ...parts.map(p => p.value << BigInt(shift - p.bits))]
+}
+
+function gcd(a: bigint, b: bigint) {
+  while (b) [a, b] = [b, a % b]
+  return a
+}
+
+// A constant base rate still varies at speed writes. Keep the credit in
+// integer units of a birth. Rebase only on a change, never round a partial
+// segment before adding the next one. The rate cap allows one birth per tick.
+function constantBirth(keys: AlphaSegments['keys'], rate: number) {
+  const stops = keys.map(([speed, gain]) => [50 * speed, gain])
+  let previous = -1
+  let credit = 0n, step = 0n, limit = 1n
+  return (speed: number) => {
+    const kmh = Math.min(speed, stops.at(-1)![0])
+    if (previous !== kmh) {
+      const i = stops.findIndex(([at], j) => j > 0 && at >= kmh)
+      const [unit, x, y, end, gain, v, base] = integerUnits([...stops[i - 1], ...stops[i], kmh, rate])
+      const numerator = base * ((end - v) * y + (v - x) * gain)
+      const denominator = (end - x) * unit * unit * BigInt(particleHz)
+      const common = gcd(limit, denominator)
+      step = numerator * (limit / common)
+      credit *= denominator / common
+      limit *= denominator / common
+      previous = kmh
+    }
+    credit += step
+    if (credit < limit) return false
+    credit -= limit
+    return true
+  }
+}
+
 function scaledRate(keys: AlphaSegments['keys'], kmh: number, rate: number) {
   const next = keys.findIndex(key => key[0] * 50 > kmh)
   if (next < 0) return rate
@@ -92,14 +139,14 @@ function speedWindow(row: Input, history: SpeedHistory) {
   let epoch = -1, tick = 0, remainder = 0, cursor = 0, first = -1, size = -1
 
   const constant = row.countSegments.keys.length === 1 && !row.countVariation
-  let previous = -1, fromTick = 0, credit = 0, emitted = 0
+  let emit: ReturnType<typeof constantBirth> | undefined
 
   function advance(origin: number, until: number) {
     if (origin !== epoch) {
       epoch = origin
       births.length = 0
       remainder = cursor = 0
-      previous = -1
+      emit = constant ? constantBirth(row.speedModifier.keys, row.countSegments.keys[0][1]) : undefined
       tick = completedTicks(start)
       first = -1
     }
@@ -109,18 +156,8 @@ function speedWindow(row: Input, history: SpeedHistory) {
       const t = ++tick / particleHz
       while (cursor + 1 < history.length && history[cursor + 1][0] <= origin + t) cursor++
       const kmh = Math.abs(history[cursor][1])
-      if (constant) {
-        if (previous !== kmh) {
-          previous = kmh
-          fromTick = tick - 1
-          credit = remainder
-          emitted = births.length
-        }
-        const sum = (tick - fromTick) * row.countSegments.keys[0][1]
-        const total = credit + scaledRate(row.speedModifier.keys, kmh, sum)
-        const count = Math.floor(total / particleHz)
-        remainder = total - count * particleHz
-        if (births.length < emitted + count) births.push(t)
+      if (emit) {
+        if (emit(kmh)) births.push(t)
       } else {
         const rate = curveValue(row.countSegments, t) + hash(tick - 1) * curveValue(row.countVariationSegments, t)
         remainder += scaledRate(row.speedModifier.keys, kmh, rate)
