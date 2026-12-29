@@ -241,7 +241,32 @@ function validPrewarmedMap(p: AmbientParticles) {
     && (p.noise === undefined ? validFlow(p) : validNoise(p))
 }
 
+function validPointGravity(p: AmbientParticles) {
+  const force = p.pointGravity
+  if (!force || !pair(p.birthWindow) || p.birthWindow[0] !== 0 || p.birthWindow[1] !== p.duration
+      || p.clearOnRestart !== true || p.repeatCount !== undefined || !Number.isInteger(p.duration)
+      || p.duration > 10000 || !Number.isInteger(p.prewarm ?? 0) || (p.prewarm ?? 0) >= p.duration
+      || !Number.isInteger(p.count) || p.count > 120 || p.countVariation || p.life + p.lifeVariation > 3
+      || !Number.isSafeInteger(p.texture) || p.texture < 0 || p.shape !== 'rect' || p.speed || p.speedVariation
+      || p.spin || p.spinVariation || p.randomFrameOnStart || (p.orientation ?? 1) !== 1
+      || !['alpha', 'additive'].includes(p.blend) || !finite(p.frameFPS) || p.frameFPS <= 0 || p.frameFPS > 60
+      || !p.frames.every(([u, v, w, h, x, y, a, b]) =>
+        u >= 0 && v >= 0 && w > 0 && h > 0 && u + w <= 1 && v + h <= 1 && !x && !y && a === 1 && b === 1)) return false
+  if ([p.flow, p.noise, p.mapSingleCycle, p.layerLoop, p.spawnWindow, p.countSegments, p.distanceRate,
+    p.velocityOverLife, p.spinOverLife, p.spinSegments, p.stretchVelocity, p.fresnel, p.startEvent, p.ignoreWorldScale,
+    p.animSpeedOverLife, p.sizeXSegments, p.sizeYSegments, p.constantForces, p.effectCues, p.forceCycle,
+    p.wind, p.winds, p.frequencyWinds, p.simpleForce, p.particleGravity, p.rotationVariationJitter]
+    .some(value => value !== undefined)) return false
+  return [force.center, force.power, force.powerVariation, force.spin, force.spinVariation]
+    .every(v => triple(v) && v.every(x => Math.abs(x) <= 1e6))
+    && finite(force.radius) && force.radius > 0 && force.radius <= 1e6
+    && force.powerVariation.every(x => x >= 0) && force.spinVariation.every(x => x >= 0)
+    && (force.animation === undefined || (boundedRate(force.animation, 1e6, 0, 0)
+      && force.animation.keys.length <= CURVE_KEYS && force.animation.keys[0][0] === 0 && force.animation.keys.at(-1)![0] <= 1))
+}
+
 function validClear(p: AmbientParticles) {
+  if (p.pointGravity !== undefined) return validPointGravity(p)
   const textured = p.flow !== undefined || p.noise !== undefined
   if (p.clearOnRestart === undefined) return !textured
   if (p.clearOnRestart !== true || p.repeatCount !== undefined) return false

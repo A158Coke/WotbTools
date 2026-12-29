@@ -470,7 +470,7 @@ ambientScene.add(spriteMesh, flowSpriteMesh, curveSpriteMesh, particleMesh)
   built.push('mesh alpha erosion (normal + logdepth, ' + erosionChecks + ' samples)')
   const garageSamples = verifyGarageFog(renderer) + verifyGarageFog(logRenderer)
   built.push('garage fog (normal + logdepth, ' + garageSamples + ' samples)')
-  built.push('rate flow (normal + logdepth, ' + (verifyRateFlow(renderer) + verifyRateFlow(logRenderer)) + ' samples)')
+  built.push('rate flow, noise and point gravity (normal + logdepth, ' + (await verifyRateFlow(renderer) + await verifyRateFlow(logRenderer)) + ' samples)')
   const worldChecks = verifyWorldForces(renderer) + verifyWorldForces(logRenderer)
   built.push('ordered world forces (normal + logdepth, ' + worldChecks + ' samples)')
   const heightBlend = [

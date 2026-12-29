@@ -1,3 +1,5 @@
+import { linearParticleSampler } from './particleTextures.js'
+import { pointUniforms, pointVertex } from './attachmentPointGravity.js'
 import { usesRateClock, bindRateClock, rateAge, flowGravity, rateMapVaryings } from './attachmentFlowRate.js'
 import { forceStep, amplitudeCurve, gravityCurve } from './ambientParticleForces.js'
 import { mapParticleLoopCycle } from './mapParticleLoops.js'
@@ -113,7 +115,10 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
       ${spriteSegmentCode('WindAmplitude', amplitudeCurve(p))}
       ${spriteSegmentCode('Velocity', p.velocitySegments)}
       ${spriteSegmentCode('Gravity', gravityCurve(p))}
-      void main() {
+      ${p.pointGravity ? pointVertex(p.pointGravity) : regularVertex(p)}`
+
+function regularVertex(p: AmbientParticles) {
+  return /* glsl */ `void main() {
         vec4 center = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
         float elapsed = max(uTime - uOffset, 0.0) + uPrewarm;
         #if RATE_CLOCK
@@ -309,7 +314,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         // @mapFogView center.xyz
         #include <logdepthbuf_vertex>
       }`
-
+}
 
 function curveUniform(keys: Pair[]) {
   const filled = keys.map(([t, v]) => new THREE.Vector2(t, v))
@@ -342,18 +347,12 @@ function frameTexture(frames: AmbientParticles['frames']) {
   return texture
 }
 
-function flowSampler(texture: THREE.Texture, wrap: THREE.Wrapping) {
-  return texture.wrapS === wrap && texture.wrapT === wrap && texture.colorSpace === THREE.NoColorSpace
-    && texture.minFilter === THREE.LinearFilter && texture.magFilter === THREE.LinearFilter
-}
-
 export function makeParticleMaterial(
   p: AmbientParticles, texture: THREE.Texture, cycle: number, nested?: NestedPaths, auxiliary?: THREE.Texture | null,
 ) {
-  // Shared GLB textures retain their authored samplers, even when another
-  // layer references the same image with different addressing.
-  if ((p.flow || p.noise) && (!auxiliary || !flowSampler(texture, THREE.ClampToEdgeWrapping)
-      || !flowSampler(auxiliary, THREE.RepeatWrapping))) {
+  if (p.pointGravity && !linearParticleSampler(texture, THREE.ClampToEdgeWrapping)) throw new Error('Invalid particle atlas')
+  if ((p.flow || p.noise) && (!auxiliary || !linearParticleSampler(texture, THREE.ClampToEdgeWrapping)
+      || !linearParticleSampler(auxiliary, THREE.RepeatWrapping))) {
     throw new Error('Missing or incompatible particle ' + (p.flow ? 'flow' : 'noise') + ' texture')
   }
   texture.colorSpace = THREE.NoColorSpace
@@ -369,8 +368,6 @@ export function makeParticleMaterial(
   while (windEnd.length < MAX_WINDS) windEnd.push(-1)
   const frameTex = frameTexture(p.frames)
   const identity: Pair[] = [[0, 1]]
-  // Steady map rows carry an explicit forceCycle from the map build path so
-// restarting scene effects reapply their authored wind/gravity windows.
   const forceCycle = p.forceCycle ?? 0
   const usesForceLoop = Boolean((p.constantForces?.length ?? 0) > 0 || p.simpleForce || p.particleGravity
     || (p.frequencyWinds?.length ?? 0) > 0 || p.overLifeForce || (p.spinSegments?.keys.length ?? 0) > 0)
@@ -403,6 +400,7 @@ export function makeParticleMaterial(
       DIRECTED_PLANE: p.orientation && p.orientation !== 1 ? 1 : 0,
     },
     uniforms: {
+      ...pointUniforms(p.pointGravity),
       ...softParticleUniforms(p.softDepthSlope),
       ...frequencyWindUniforms(p.frequencyWinds),
       ...nestedUniforms(p, nested, curveUniform),

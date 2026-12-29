@@ -133,7 +133,7 @@ function checkSpeedCurve(line, end, limit, modifier = false) {
   }
 }
 
-function checkSpeedGeometry(row) {
+function checkRateGeometry(row) {
   const vector = (v, n) => Array.isArray(v) && v.length === n && v.every(Number.isFinite)
   assert(vector(row.position, 3) && vector(row.color, 3))
   assert(vector(row.rectSize, 3) && row.rectSize.every(x => x >= 0))
@@ -164,9 +164,10 @@ function checkSpeedLayer(row, textures) {
   const otherClocks = ['effectCues', 'layerLoop', 'spawnWindow', 'mapSingleCycle', 'repeatCount', 'prewarm',
     'socketStepPoses', 'socketBirthPoses', 'parentPath', 'parentBurst', 'nestedSource', 'singleParticle',
     'startEvent', 'stopAt', 'destructibleId', 'forceCycle', 'constantForces', 'frequencyWinds', 'simpleForce',
-    'particleGravity', 'winds', 'wind', 'stretchVelocity', 'ignoreWorldScale', 'environmentFog', 'velocityOverLife']
+    'particleGravity', 'pointGravity', 'flow', 'noise', 'winds', 'wind', 'stretchVelocity', 'ignoreWorldScale',
+    'environmentFog', 'velocityOverLife']
   assert(!otherClocks.some(key => Object.hasOwn(row, key)), 'Unexpected speed layer clock')
-  checkSpeedGeometry(row)
+  checkRateGeometry(row)
   checkSpeedCurve(row.speedModifier, 1, 1, true)
   checkSpeedCurve(row.countSegments, end, row.count)
   checkSpeedCurve(row.countVariationSegments, end, row.countVariation)
@@ -191,6 +192,31 @@ function verifySpeedRegistrations(references, extras, textures) {
   }
 }
 
+// A deterministic preview cannot certify the original direction table,
+// allocation order or moving host. Every mount must report those gaps.
+function verifyPointRegistrations(references, extras, json) {
+  const rows = (extras?.ambientParticles ?? []).filter(row => row?.pointGravity !== undefined)
+  const support = extras?.wotbPreviewSupport
+  const declared = support?.particles?.requires_point_gravity_inputs
+  if (!rows.length) return assert.equal(declared, undefined, 'Missing point gravity layer')
+  assert(support?.partial === true && rows.length === declared, 'Missing point gravity evidence gap')
+  for (const { part, state } of references) {
+    assert(part.source === support.source && attachmentPartial([part], state), 'Unmarked point gravity mount')
+  }
+  for (const row of rows) {
+    checkRateGeometry(row)
+    assert(row?.pointGravity && row.shape === 'rect' && row.speed === 0 && row.speedVariation === 0)
+    assert(Number.isInteger(row.count) && row.count > 0 && row.count <= 120 && row.countVariation === 0)
+    assert(Number.isInteger(row.duration) && row.duration <= 10000 && Number.isInteger(row.prewarm)
+      && row.prewarm >= 0 && row.prewarm < row.duration && row.clearOnRestart === true)
+    assert.deepEqual(row.birthWindow, [0, row.duration])
+    const texture = json.textures?.[row.texture]
+    assert(Number.isSafeInteger(row.texture) && row.texture >= 0 && Number.isSafeInteger(texture?.sampler))
+    const sampler = json.samplers?.[texture.sampler]
+    assert(sampler?.wrapS === 33071 && sampler.wrapT === 33071 && sampler.magFilter === 9729 && sampler.minFilter === 9729)
+  }
+}
+
 async function inspectPackage(files, readFile) {
   const io = new NodeIO()
   const verified = { bytes: 0, limitations: [], ...sceneReport() }
@@ -202,9 +228,12 @@ async function inspectPackage(files, readFile) {
       const { json } = doc
       const result = verifySceneBindings(json, references.keys())
       assert(!json.nodes?.some(n => n.extras?.wotbSpeedRates !== undefined), 'Speed layers require a scene owner')
+      assert(!json.nodes?.some(n => n.extras?.ambientParticles?.some(row => row?.pointGravity !== undefined)),
+        'Point gravity requires a scene owner')
       for (const [scene, { part, state, references: registrations }] of references) {
         const selected = json.scenes[scene ?? json.scene ?? 0]
         verifySpeedRegistrations(registrations, selected.extras, json.textures)
+        verifyPointRegistrations(registrations, selected.extras, json)
         recordSupport(verified, selected.extras?.wotbPreviewSupport, part, state, file, scene ?? json.scene ?? 0)
         for (const action of verifyIgnoredActions(selected.extras?.wotbPreviewSupport, readFile)) {
           verified.ignoredActions ??= []

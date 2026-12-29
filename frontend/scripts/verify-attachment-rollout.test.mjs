@@ -122,6 +122,35 @@ function speedFixture() {
   return { doc, row, states, extras, proof: extras.wotbPreviewSupport }
 }
 
+it('keeps point gravity limitations and atlas samplers bound to the scene', async () => {
+  function point() {
+    const { doc, extras, proof, row, states } = speedFixture()
+    delete extras.wotbSpeedRates
+    delete states.battle.speedPreview
+    for (const key of ['speedModifier', 'countSegments', 'countVariationSegments']) delete row[key]
+    doc.samplers = [{ wrapS: 33071, wrapT: 33071, minFilter: 9729, magFilter: 9729 }]
+    doc.textures[0].sampler = 0
+    proof.particles = { rendered: 1, requires_point_gravity_inputs: 1 }
+    extras.ambientParticles = [Object.assign(row, {
+      orientation: 1, count: 70, countVariation: 0, prewarm: 2, birthWindow: [0, row.duration],
+      pointGravity: { center: [0, 1, 0], radius: .5, power: [1, 1, 1], powerVariation: [0, 0, 0],
+        spin: [0, 0, 0], spinVariation: [0, 0, 0] },
+    })]
+    return { doc, extras, proof, row, run: () => fixture(states, { doc }).run() }
+  }
+  await expect(point().run()).resolves.toMatchObject({ candidate: { support: { partial: 1 } } })
+  for (const edit of [
+    x => { x.proof.particles.requires_point_gravity_inputs = 2 },
+    x => { delete x.proof.particles.requires_point_gravity_inputs; x.proof.partial = false },
+    x => { delete x.extras.ambientParticles }, x => { x.row.birthWindow[1] = 15 },
+    x => { x.doc.samplers[0].wrapT = 10497 }, x => { x.row.speed = 1 },
+  ]) {
+    const state = point()
+    edit(state)
+    await expect(state.run()).rejects.toThrow()
+  }
+})
+
 it('matches every speed declaration to the GLB, including nonrepresentative mounts', async () => {
   const { doc, states } = speedFixture()
   const { run, writePreview } = fixture(states, { doc })
