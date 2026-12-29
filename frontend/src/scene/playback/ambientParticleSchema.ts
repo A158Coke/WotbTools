@@ -194,35 +194,62 @@ function validSocketStretch(p: AmbientParticles) {
     && validSteadyStretch(p)
 }
 
+function fullStrip(frames: number[][]) {
+  return frames.every((frame, i) =>
+    frame.every((v, j) => v === [i / frames.length, 0, 1 / frames.length, 1, 0, 0, 1, 1][j]))
+}
+
+function validNoise(p: AmbientParticles) {
+  const noise = p.noise, drag = p.constantForces?.[0]
+  return !!noise && p.flow === undefined && p.blend === 'alpha' && p.randomFrameOnStart === true
+    && !p.blendFrames && !p.frameFPS && !p.loopFrames && !p.colorOverLife && !p.alphaSegments
+    && p.alpha === 1 && p.alphaOverLife.length === 1 && p.alphaOverLife[0][0] === 0 && p.alphaOverLife[0][1] === 1
+    && p.shape === 'disc' && p.radius === 0 && p.innerRadius === 0 && p.speed === 0
+    && (!p.spinOverLife || (p.spinOverLife.length === 1 && p.spinOverLife[0][0] === 0))
+    && drag?.mode === 1 && drag.power.every(v => v >= 0) && drag.power.some(v => v > 0)
+    && Number.isInteger(p.prewarm) && Number.isInteger(p.duration) && p.count <= 30
+    && pair(noise.scroll) && [...noise.scroll, noise.scale].every(v => finite(v) && Math.abs(v) <= 3.4028234663852886e38 / 8)
+    && validAlphaSegments(noise.erosion) && noise.erosion.keys[0][0] === 0 && noise.erosion.keys.at(-1)![0] <= 1
+    && noise.erosion.keys.every(key => key.every(v => finite(Math.fround(v))))
+}
+
 function validFlow(p: AmbientParticles) {
-  const flow = p.flow, warm = p.prewarm
-  const gravity = p.constantForces?.[0]
-  return !!flow && Number.isSafeInteger(p.texture) && p.texture >= 0
-    && Number.isSafeInteger(flow.texture) && flow.texture >= 0 && flow.texture !== p.texture
+  const flow = p.flow, gravity = p.constantForces?.[0]
+  return !!flow && p.noise === undefined && p.frames.length === 1
     && [flow.speed, flow.strength].every(v => finite(v) && finite(Math.fround(v * 6)))
-    && p.frames.length === 1 && p.frames[0].every((v, i) => v === [0, 0, 1, 1, 0, 0, 1, 1][i])
-    && (p.blend === 'alpha' || p.blend === 'additive') && (p.orientation ?? 1) === 1
-    && (p.shape === 'rect' || p.shape === 'point') && p.clearOnRestart === true
+    && (p.blend === 'alpha' || p.blend === 'additive') && (p.shape === 'rect' || p.shape === 'point')
+    && 30 % p.count === 0 && gravity?.mode === 2 && gravity.power[0] !== 0
+    && gravity.power[1] === 0 && gravity.power[2] === 0
+    && [p.frameFPS, p.randomFrameOnStart, p.blendFrames].every(v => v === undefined)
+}
+
+function validPrewarmedMap(p: AmbientParticles) {
+  const map = p.flow ?? p.noise, warm = p.prewarm
+  const force = p.constantForces?.[0]
+  return !!map && Number.isSafeInteger(p.texture) && p.texture >= 0
+    && Number.isSafeInteger(map.texture) && map.texture >= 0 && map.texture !== p.texture
+    && fullStrip(p.frames) && (p.orientation ?? 1) === 1 && p.clearOnRestart === true
     && p.birthWindow?.[0] === 0 && p.birthWindow[1] === p.duration && p.duration <= 10000
     && finite(warm) && warm >= p.life + p.lifeVariation && warm < p.duration
     && Number.isInteger(warm * 30) && Number.isInteger(p.duration * 60)
-    && Number.isInteger(p.count) && 30 % p.count === 0 && Number.isInteger(warm * p.count)
-    && !p.countVariation && !p.speedVariation && p.constantForces?.length === 1 && gravity?.mode === 2
-    && gravity.power[0] !== 0 && gravity.power[1] === 0 && gravity.power[2] === 0
-    && gravity.window[0] === 0 && gravity.window[1] === p.duration
+    && Number.isInteger(p.count) && Number.isInteger(warm * p.count)
+    && !p.countVariation && !p.speedVariation && p.constantForces?.length === 1
+    && force?.window[0] === 0 && force.window[1] === p.duration
     && [p.mapSingleCycle, p.layerLoop, p.spawnWindow, p.countSegments, p.distanceRate, p.velocityOverLife,
       p.spinSegments, p.stretchVelocity, p.socketStretch, p.fresnel, p.startEvent, p.ignoreWorldScale,
-      p.frameFPS, p.randomFrameOnStart, p.blendFrames, p.animSpeedOverLife].every(v => v === undefined)
+      p.animSpeedOverLife].every(v => v === undefined)
+    && (p.noise === undefined ? validFlow(p) : validNoise(p))
 }
 
 function validClear(p: AmbientParticles) {
-  if (p.clearOnRestart === undefined) return p.flow === undefined
+  const textured = p.flow !== undefined || p.noise !== undefined
+  if (p.clearOnRestart === undefined) return !textured
   if (p.clearOnRestart !== true || p.repeatCount !== undefined) return false
-  if (p.spawnWindow !== undefined) return p.flow === undefined && p.birthWindow === undefined
+  if (p.spawnWindow !== undefined) return !textured && p.birthWindow === undefined
   const drag = p.constantForces?.[0]
   if ([p.effectCues, p.forceCycle, p.wind, p.winds, p.frequencyWinds, p.simpleForce, p.particleGravity]
     .some(v => v !== undefined)) return false
-  if (p.flow !== undefined) return validFlow(p)
+  if (textured) return validPrewarmedMap(p)
   if (!p.countSegments) return validSteadyStretch(p)
   return !!p.birthWindow
     && p.duration <= 1024 && p.constantForces?.length === 1 && drag?.mode === 1 && drag.window[0] === 0

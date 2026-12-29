@@ -8,6 +8,7 @@ import { mapParticleLoopBirths, type MapParticleLoop } from './mapParticleLoops.
 import { makeParticleMaterial } from './ambientParticleShaders.js'
 import * as THREE from 'three'
 import { disposeTexture } from '../materialDispose.js'
+import { rateSlots } from './attachmentFlowRate.js'
 import { particleTextureLoader } from './particleTextures.js'
 import { matchesMapVariant } from '../variantFilter.js'
 import type { AlphaSegments } from './attachmentAlphaCurve.js'
@@ -30,6 +31,7 @@ export interface AmbientParticles {
   environmentFog?: true
   texture: number
   flow?: { texture: number; speed: number; strength: number }
+  noise?: { texture: number; scale: number; scroll: Pair; erosion: AlphaSegments }
   shape: Shape
   position: Vec3
   frames: Frame[]
@@ -151,6 +153,7 @@ export function particleInstanceCount(p: AmbientParticles, limit = MAX_EMITTER_I
   if (p.layerLoop) return mapParticleLoopBirths(p.birthWindow!, p.layerLoop, p.count, p.countVariation, limit, hash)?.length ?? limit + 1
   if (explicitBirths(p)) return mapBurstBirths(p, limit)?.length ?? limit + 1
   if (p.spawnWindow) return Math.floor(p.count * (p.spawnWindow[1] - p.spawnWindow[0]))
+  if (p.flow || p.noise) return rateSlots(p)
   if (p.birthWindow || !p.countVariation) return Math.max(1, Math.ceil(p.count * (p.life + p.lifeVariation)))
   const windows = particleWindows(p)
   if (windows > limit) return limit + 1
@@ -404,7 +407,8 @@ export async function buildAmbientParticles(
   // 并发预取所有候选粒子的去重纹理索引，保持首次出现顺序
   for (const { entry } of candidates) {
     loadTexture(entry.texture)
-    if (entry.flow) loadTexture(entry.flow.texture)
+    const map = entry.flow ?? entry.noise
+    if (map) loadTexture(map.texture)
   }
   let remaining = MAX_SCENE_INSTANCES
   let builtEntries = 0
@@ -424,12 +428,13 @@ export async function buildAmbientParticles(
     const createdMaterials: THREE.ShaderMaterial[] = []
     try {
       const texture = await loadTexture(entry.texture)
-      const flow = entry.flow && await loadTexture(entry.flow.texture)
+      const map = entry.flow ?? entry.noise
+      const auxiliary = map && await loadTexture(map.texture)
       if (options.stale?.()) {
         disposeBuiltGroup(group, materials)
         return { group, materials }
       }
-      if (!texture || (entry.flow && !flow)) continue
+      if (!texture || (map && !auxiliary)) continue
       const speed = speeds.get(entry)
       const built = buildParticleGeometry(entry, speed?.initial ?? window?.initial)
       geometry = built.geometry
@@ -443,7 +448,7 @@ export async function buildAmbientParticles(
         const material = makeParticleMaterial({
           ...entry, orientation, offset,
           forceCycle: mapForceCycle(entry, options.mapParticles === true),
-        }, texture, particleCycle(entry, instances), nestedPaths, flow)
+        }, texture, particleCycle(entry, instances), nestedPaths, auxiliary)
         bindEffectCues(material, entry)
         if (sample) bindParticleWindow(material, sample)
         if (speedPhase) {

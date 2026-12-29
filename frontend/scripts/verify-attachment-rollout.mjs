@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { NodeIO } from '@gltf-transform/core'
-import { verifyIgnoredActions } from './verify-ignored-actions.mjs'
+import { verifyIgnoredActions, verifyParticleTargets } from './verify-ignored-actions.mjs'
 import { motionPoseSamples } from './verify-motion-cues.mjs'
 import {
   ATTACHMENT_STATES, attachmentInGarage, attachmentOptions, attachmentPartial, attachmentPreviewStates, cosmeticPath,
@@ -209,6 +209,12 @@ async function inspectPackage(files, readFile) {
         for (const action of verifyIgnoredActions(selected.extras?.wotbPreviewSupport, readFile)) {
           verified.ignoredActions ??= []
           verified.ignoredActions.push({ file, scene, state, action })
+        }
+        const resolution = verifyParticleTargets(selected.extras?.wotbPreviewSupport, readFile)
+        if (resolution) {
+          assert(state == null && !selected.extras.wotbPreviewSupport.actionPartial, 'Unexpected particle target scope')
+          verified.particleTargets ??= []
+          verified.particleTargets.push({ file, scene, resolution })
         }
         samples.push({ file, scene, part, state, clips: selected.extras?.wotbPreviewAnimations,
           motionPoses: motionPoseSamples(doc, selected) })
