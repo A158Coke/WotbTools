@@ -329,7 +329,7 @@ export function createAppearanceScene(deps: {
       const inGarage = attachmentInGarage(state, !!garageChoice)
       const choice = selection.attachmentVariant
       const identity = JSON.stringify([base, tankId, attachmentChoice.key, state, inGarage,
-        selection.attachmentReplay ?? 0, { choice }, placement])
+        selection.attachmentReplay ?? 0, { choice, speed: selection.attachmentSpeedKmh }, placement])
       work.push(['attachment', attachment.select(identity, async (isCurrent) => {
         if (!placement || placement.error || !placement.parts?.length) return null
         const parts = inGarage ? placement.parts : placement.parts.filter(part => !part.hangarOnly)
@@ -386,7 +386,8 @@ export function createAppearanceScene(deps: {
           motion = setupCosmeticMotion(scene)
           fades = setupCosmeticFades(scene)
           setupAttachmentMaterials(scene)
-          const settled = await Promise.allSettled(loaded.map(({ model, parser }) => setupParticleEffects(model, parser)))
+          const settled = await Promise.allSettled(loaded.map(({ model, parser }) =>
+            setupParticleEffects(model, parser, false, selection.attachmentSpeedKmh)))
           effects = settled.flatMap(entry => entry.status === 'fulfilled' && entry.value ? [entry.value] : [])
           const failed = settled.find(entry => entry.status === 'rejected')
           if (failed) throw failed.reason

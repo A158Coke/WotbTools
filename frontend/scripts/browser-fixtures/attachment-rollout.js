@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { verifySpeedPreview } from './attachment-speed.js'
 import { verifySocketWinds, verifyParticleBranches } from './attachment-particle-branches.js'
 import { verifyEffectCues, verifyRateBirths, verifyTimedBirths } from './particle-birth-audit.js'
 import { makeWindNoiseTexture } from '../../src/scene/particleWindNoise.ts'
@@ -20,13 +21,13 @@ function instance(sample) {
     getScene: () => scene, getTank: () => tank, getTankId: () => 1,
     paintAllowed: () => !observation.hidden, garageAllowed: () => !!sample.garage, disposeDetachedModel: disposeObject3D,
   })
-  const select = () => sample.garage ? host.select({
+  const select = attachmentSpeedKmh => sample.garage ? host.select({
     tankId: 1, garage: sample.garage, attachment: null, paint: null,
   }) : sample.preset ? host.select({
     tankId: 1, garage: null, attachment: null, paintState: sample.state,
     paint: { key: 'probe', names: {}, kind: [], presets: { 1: { preview: sample.preset } } },
   }) : host.select({
-    tankId: 1, garage: null, paint: null, attachmentState: sample.state,
+    tankId: 1, garage: null, paint: null, attachmentState: sample.state, attachmentSpeedKmh,
     attachmentVariant: sample.part.variantScenes?.indexOf(sample.scene) ?? sample.part.variants?.indexOf(sample.file),
     attachment: { key: 'probe', names: {}, placements: { 1: { parts: sample.assembly ?? [{ ...sample.part, hangarOnly: false }] } } },
   })
@@ -452,8 +453,9 @@ async function renderPart(renderer, sample) {
       camera.updateMatrixWorld()
       history = await compareHistory(renderer, sample, view, camera, label)
     }
+    const speedPreview = await verifySpeedPreview(sample, model, view, renderer, camera, label)
     if (renderer.getContext().getError() !== 0) throw new Error('WebGL 错误 ' + label)
-    return { file, state, scene: sample.scene, partial: status === 'unsupported',
+    return { file, state, scene: sample.scene, speedPreview, partial: status === 'unsupported',
       draws, fades, history, nested, paths, sockets, switches, branches, socketBursts, droppedCurves, ...firstFrame, pulseReads, meshBirths, spriteBirths, rateBirths, motionPoses, effectCues, garage }
   } finally {
     host.dispose()

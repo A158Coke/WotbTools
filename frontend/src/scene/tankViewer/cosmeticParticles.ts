@@ -34,17 +34,19 @@ function expectedRows(rows: unknown) {
 }
 
 export async function setupParticleEffects(
-  model: THREE.Object3D, parser: Awaited<ReturnType<GLTFLoader['loadAsync']>>['parser'], mapParticles = false,
+  model: THREE.Object3D, parser: Awaited<ReturnType<GLTFLoader['loadAsync']>>['parser'], mapParticles = false, speedKmh?: number,
 ) {
   const targets: THREE.Object3D[] = []
   model.traverse(node => {
     const data = node.userData
-    if (data.wotbPathStripes !== undefined || data.wotbNestedRates !== undefined || data.ambientParticles !== undefined
+    if (data.wotbSpeedRates !== undefined || data.wotbPathStripes !== undefined || data.wotbNestedRates !== undefined || data.ambientParticles !== undefined
         || data.ambientSprites !== undefined || data.ambientMeshParticles !== undefined || data.attachmentStripes !== undefined) targets.push(node)
   })
   const layers = await Promise.all(targets.map(async target => {
     const [particles, sprites, meshes, ribbons] = await Promise.all([
-      buildAmbientParticles({ scene: target, parser }, null, { mapParticles }),
+      buildAmbientParticles({ scene: target, parser }, null, {
+        mapParticles, speedHistory: target === model && speedKmh !== undefined ? [[0, speedKmh]] : undefined,
+      }),
       buildAmbientSprites({ scene: target, parser }),
       buildAttachmentMeshParticles({ scene: target, parser }),
       buildAttachmentParticleStripes({ scene: target, parser, root: model }),
@@ -58,9 +60,11 @@ export async function setupParticleEffects(
       target.add(effect.group)
     }
     const { ambientParticles, ambientSprites, ambientMeshParticles, wotbNestedRates } = target.userData
+    const speed = target.userData.wotbSpeedRates
     const partial = ribbons.partial || missingNestedRates(target, particles.group)
+      || (speed !== undefined && (speed?.schema !== 1 || !Array.isArray(speed.layers) || !speed.layers.length))
       || sprites.materials.some(material => material.userData.curveBudgetDropped?.length > 0)
-      || expectedRows(ambientParticles) + expectedRows(wotbNestedRates?.layers) !== (particles.builtEntries ?? 0)
+      || expectedRows(ambientParticles) + expectedRows(wotbNestedRates?.layers) + expectedRows(speed?.layers) !== (particles.builtEntries ?? 0)
       || expectedRows(ambientSprites) !== sprites.materials.length
       || expectedRows(ambientMeshParticles) !== (meshes.builtEntries ?? 0)
     return { built, stripes: ribbons.stripes, partial }

@@ -2492,6 +2492,8 @@
     "appearance_paint_preview_replay": "重播涂装",
     "appearance_preview_replay": "重播挂件",
     "appearance_preview_state": "挂件状态",
+    "appearance_preview_speed": "预览车速",
+    "appearance_preview_speed_unset": "未指定",
     "appearance_state_garage": "车库",
     "appearance_state_battle": "战斗待机",
     "appearance_state_idle": "待机",

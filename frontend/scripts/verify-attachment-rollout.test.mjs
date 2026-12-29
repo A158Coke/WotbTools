@@ -101,6 +101,65 @@ function fixture(states, { legacyStatic, legacyPartial, partPartial, placementPa
   } }
 }
 
+function speedFixture() {
+  const doc = sceneDoc()
+  doc.textures = [{ source: 0 }]
+  const extras = doc.scenes[0].extras
+  const row = { shape: 'rect', blend: 'additive', clearOnRestart: true, texture: 0, orientation: 15, offset: 0,
+    count: 11, countVariation: 9, life: .05, lifeVariation: .15, speed: 0, speedVariation: 0,
+    birthWindow: [7.263, 1000], duration: 1000, position: [0, 0, 0], rectSize: [.2, .1, .75],
+    radius: 0, innerRadius: 0, range: 0, angleBase: 0, angleVariation: 0, color: [1, 1, 1],
+    size: [1, 1], sizeVariation: [.5, .5], rotation: 0, rotationVariation: 0, spin: 0, alpha: 1,
+    alphaOverLife: [[0, 1]], sizeOverLife: [[0, 1]], frames: [[0, 0, 1, 1, 0, 0, 1, 1]],
+    speedModifier: { keys: [[0, 0, 4 / 3, 4 / 3], [.75, 1, 0, 0]], hold: [0, 0] },
+    countSegments: { keys: [[0, 11, 0, 0]], hold: [0] },
+    countVariationSegments: { keys: [[0, 9, 0, 0]], hold: [0] } }
+  extras.wotbSpeedRates = { schema: 1, layers: [row] }
+  extras.wotbPreviewSupport = { schema: 1, source: 'example.sc2', partial: true, actionPartial: false,
+    unboundChannels: 0, particles: { requires_vehicle_speed: 1 } }
+  const states = { battle: { scene: 0, speedPreview: true, partial: true }, shoot: { scene: 1 } }
+  return { doc, row, states, extras, proof: extras.wotbPreviewSupport }
+}
+
+it('matches every speed declaration to the GLB, including nonrepresentative mounts', async () => {
+  const { doc, states } = speedFixture()
+  const { run, writePreview } = fixture(states, { doc })
+  await expect(run()).resolves.toMatchObject({ candidate: { scenes: 2, support: { partial: 1 } } })
+  const part = { slot: 'slot', file: 'parts/next.glb', source: 'example.sc2', matrix: Array(16).fill(0), anchor: null, states }
+  for (const speedPreview of [undefined, null, false, 1]) {
+    const other = { ...part, slot: 'sibling', states: { ...states, battle: { ...states.battle, speedPreview } } }
+    writePreview({ schema: 1, items: [{ key: 'prop', placements: { 1: { parts: [part, other] } } }] })
+    await expect(run()).rejects.toThrow('Mismatched speed preview registration')
+  }
+})
+
+it('rejects unproven speed clocks, masks, diagnostics and flags', async () => {
+  for (const corrupt of [
+    ({ extras }) => { delete extras.wotbSpeedRates },
+    ({ extras }) => { extras.wotbSpeedRates.schema = 2 },
+    ({ extras, proof, row }) => { extras.wotbSpeedRates.layers = Array(17).fill(row); proof.particles.requires_vehicle_speed = 17 },
+    ({ extras }) => { delete extras.wotbPreviewSupport },
+    ({ proof }) => { proof.particles.requires_vehicle_speed = 2 },
+    ({ proof }) => { proof.partial = false },
+    ({ states }) => { states.shoot.speedPreview = true },
+    ({ states }) => { states.shoot.speedPreview = false },
+    ({ doc }) => { doc.nodes[0].extras = { wotbSpeedRates: { schema: 1, layers: [] } } },
+    ({ row }) => { row.frames = [] },
+    ({ row }) => { row.size[1] = -1 },
+    ({ row }) => { row.orientation = 16 },
+    ({ row }) => { row.texture = 7 },
+    ({ row }) => { row.birthWindow = [5, 4] },
+    ({ row }) => { row.repeatCount = 1 },
+    ({ row }) => { row.speedModifier.keys[0][2]++ },
+    ({ row }) => { row.countVariationSegments.keys[0][1]++ },
+    ({ row }) => { row.countSegments.keys.push([1, 2, 0, 0]); row.countSegments.hold.push(0) },
+  ]) {
+    const sample = speedFixture()
+    corrupt(sample)
+    await expect(fixture(sample.states, sample).run()).rejects.toThrow()
+  }
+})
+
 it('checks the rollback manifest and every scene of a consolidated replacement', async () => {
   const { run, candidate, root } = fixture({ battle: { scene: 0 }, shoot: { scene: 1 } })
   expect(await run()).toMatchObject({

@@ -244,18 +244,26 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
           float facing = 1.0;
         #endif
         #if STRETCH_VELOCITY
-          #if FORCE_COUNT > 0 || SIMPLE_FORCE || PARTICLE_GRAVITY || FREQUENCY_WINDS > 0 || OVER_LIFE_FORCE
-            // Stretch follows the integrated speed, including drag/gravity.
-            vec3 speed = mat3(viewMatrix) * worldSpeed;
+          #if SOCKET_STRETCH
+            // WGC 0xb69b21..0xb69cd0 rotates local velocity by the current
+            // quaternion. A joint's unit conversion must not scale it.
+            vec3 along = normalize(viewBasis * aMotion.xyz);
+            float stretch = uStretchVelocity.x + uStretchVelocity.y * aMotion.w;
           #else
-            vec3 speed = mat3(modelViewMatrix) * (aMotion.xyz * aMotion.w);
+            #if FORCE_COUNT > 0 || SIMPLE_FORCE || PARTICLE_GRAVITY || FREQUENCY_WINDS > 0 || OVER_LIFE_FORCE
+              // Stretch follows the integrated speed, including drag/gravity.
+              vec3 speed = mat3(viewMatrix) * worldSpeed;
+            #else
+              vec3 speed = mat3(modelViewMatrix) * (aMotion.xyz * aMotion.w);
+            #endif
+            float velocity = length(speed);
+            vec3 along = velocity < 1e-6 ? mat3(viewMatrix) * vec3(0.0, 1.0, 0.0) : speed;
+            float stretch = uStretchVelocity.y + (velocity < 1e-6 ? 0.0 : uStretchVelocity.x / velocity);
           #endif
-          float velocity = length(speed);
-          vec3 along = velocity < 1e-6 ? mat3(viewMatrix) * vec3(0.0, 1.0, 0.0) : speed;
           vec3 across = cross(along, vec3(0.0, 0.0, -1.0));
           float width = length(across);
           if (width > 0.0) across /= width;
-          along *= uStretchVelocity.y + (velocity < 1e-6 ? 0.0 : uStretchVelocity.x / velocity);
+          along *= stretch;
           center.xyz -= across * rotated.x - along * rotated.y;
           #if RATE_FRESNEL
             // The native cross product retains the stretch length.
@@ -351,6 +359,7 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       RATE_FRESNEL: p.fresnel ? 1 : 0,
       FORCE_STEPS: forceStepsBucket,
       STRETCH_VELOCITY: p.stretchVelocity ? 1 : 0,
+      SOCKET_STRETCH: p.socketStretch ? 1 : 0,
       PARTICLE_GRAVITY: p.particleGravity ? 1 : 0,
       FREQUENCY_WINDS: p.frequencyWinds?.length ?? 0,
       BIRTH_TINT: p.birthTint ? 1 : 0,

@@ -23,7 +23,7 @@ export type AttachmentPart = {
   file: string
   variants?: string[]
   variantScenes?: number[]
-  states?: Partial<Record<AttachmentState, ({ file: string } | { scene: number }) & { partial?: boolean }>>
+  states?: Partial<Record<AttachmentState, ({ file: string } | { scene: number }) & { partial?: boolean; speedPreview?: true }>>
   hangarOnly?: boolean
   anchor: string | null
   matrix: number[]
@@ -67,6 +67,8 @@ export type AppearanceSelection = {
   paintReplay?: number
   attachmentState?: AttachmentState
   attachmentReplay?: number
+  /** Explicit constant speed for this preview only. Missing is not zero. */
+  attachmentSpeedKmh?: number
   // Omitted for random previews. Null means a recorded choice was required
   // but unavailable, so no replacement roll is allowed.
   attachmentVariant?: number | null

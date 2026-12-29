@@ -2492,6 +2492,8 @@
     "appearance_paint_preview_replay": "Повторить анимацию камуфляжа",
     "appearance_preview_replay": "Повторить анимацию навесного оборудования",
     "appearance_preview_state": "Состояние навесного оборудования",
+    "appearance_preview_speed": "Скорость в предпросмотре",
+    "appearance_preview_speed_unset": "Не задана",
     "appearance_state_garage": "Ангар",
     "appearance_state_battle": "Ожидание в бою",
     "appearance_state_idle": "Ожидание",

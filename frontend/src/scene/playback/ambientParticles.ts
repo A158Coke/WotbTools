@@ -1,3 +1,4 @@
+import { speedWindows, type SpeedHistory } from './attachmentSpeedRates.js'
 import { fixedBirthWindow } from './mapParticleWindow.js'
 import { bindEffectCues, bindParticleWindow, type EffectCues } from './mapEffectClock.js'
 import { hash, vanDerCorput, mapBurstBirths, planBurst, prepareBurst, type ParentBurst } from './attachmentParticleBirths.js'
@@ -78,6 +79,8 @@ export interface AmbientParticles {
   mapSingleCycle?: true
   layerLoop?: MapParticleLoop
   stretchVelocity?: Pair
+  /** A live attachment joint supplies translation and rotation, never the velocity scale. */
+  socketStretch?: true
   pivot?: Pair
   particleGravity?: Pair[]
   frequencyWinds?: FrequencyWind[]
@@ -213,7 +216,7 @@ export function buildParticleGeometry(p: AmbientParticles, initial?: Float32Arra
   const birthRotation = new THREE.Quaternion()
   const radial = new THREE.Vector3()
   const vector = new THREE.Vector3()
-  for (let i = 0; i < instances; i++) {
+  function fill(i: number, slot: number) {
     if (p.shape === 'rect') {
       const size = p.rectSize ?? [0, 0, 0]
       vector.set(size[0] * (vanDerCorput(i, 3) - 0.5),
@@ -248,7 +251,7 @@ export function buildParticleGeometry(p: AmbientParticles, initial?: Float32Arra
       vector.y += pose[1]
       vector.z += pose[2]
     }
-    const born = birthPhase(i)
+    const born = birthPhase(slot)
     if (p.parentPath) {
       // A free child inherits only the displacement at birth. Once the
       // parent retires, the last valid sample remains available.
@@ -260,7 +263,7 @@ export function buildParticleGeometry(p: AmbientParticles, initial?: Float32Arra
       vector.y += THREE.MathUtils.lerp(a[1], b[1], frame - left)
       vector.z += THREE.MathUtils.lerp(a[2], b[2], frame - left)
     }
-    spawn.set([vector.x, vector.y, vector.z], i * 3)
+    spawn.set([vector.x, vector.y, vector.z], slot * 3)
     if (p.velocityDirection === 'radial') {
       vector.copy(radial)
     } else if (p.velocityDirection === 'horizontal') {
@@ -277,7 +280,7 @@ export function buildParticleGeometry(p: AmbientParticles, initial?: Float32Arra
     vector.applyQuaternion(quaternion)
     if (pose) vector.applyQuaternion(birthRotation)
     const speed = p.birthSpeed ? sampleParticleLine(p.birthSpeed, born) : p.speed
-    motion.set([vector.x, vector.y, vector.z, speed + p.speedVariation * hash(i)], i * 4)
+    motion.set([vector.x, vector.y, vector.z, speed + p.speedVariation * hash(i)], slot * 4)
     // Sample the signed property amplitude before the independent birth multiplier.
     const variation = p.rotationVariationJitter === undefined ? p.rotationVariation
       : p.rotationVariation + (2 * hash(i + 0.125) - 1) * p.rotationVariationJitter
@@ -286,20 +289,21 @@ export function buildParticleGeometry(p: AmbientParticles, initial?: Float32Arra
       p.life + p.lifeVariation * hash(i),
       (p.size[0] + p.sizeVariation[0] * hash(i)) * (free?.[i].size[0] ?? nested?.sizeMultiplier(i, 0) ?? 1),
       p.rotation + variation * hash(i),
-    ], i * 4)
+    ], slot * 4)
     let spinValue = p.spinVariation === undefined
       ? p.spin * hash(i)
       : p.spin + p.spinVariation * hash(i)
     if (p.randomSpinDirection && hash(i + 0.5) < 0.5) spinValue = -spinValue
-    spin[i] = spinValue
-    sizeY[i] = (p.size[1] + p.sizeVariation[1] * hash(i)) * (free?.[i].size[1] ?? nested?.sizeMultiplier(i, 1) ?? 1)
-    if (windColumns) windColumns[i] = Math.floor(hash(i + 0.73) * windNoiseSize)
+    spin[slot] = spinValue
+    sizeY[slot] = (p.size[1] + p.sizeVariation[1] * hash(i)) * (free?.[i].size[1] ?? nested?.sizeMultiplier(i, 1) ?? 1)
+    if (windColumns) windColumns[slot] = Math.floor(hash(i + 0.73) * windNoiseSize)
     // The table has only 59 columns. Keep its legacy lookup and draw
     // the ordered wind's backward probability separately on [0, 100).
-    if (windPercent) windPercent[i] = Math.floor(hash(i + 0.37) * 100)
-    if (tint && p.birthTint) tint.set(p.birthTint.map(channel => Math.trunc(sampleParticleLine(channel, hash(i + 0.31)) * 255) / 255), i * 4)
-    frame[i] = p.randomFrameOnStart ? Math.floor(hash(i + 0.25) * p.frames.length) : 0
+    if (windPercent) windPercent[slot] = Math.floor(hash(i + 0.37) * 100)
+    if (tint && p.birthTint) tint.set(p.birthTint.map(channel => Math.trunc(sampleParticleLine(channel, hash(i + 0.31)) * 255) / 255), slot * 4)
+    frame[slot] = p.randomFrameOnStart ? Math.floor(hash(i + 0.25) * p.frames.length) : 0
   }
+  for (let slot = 0; slot < instances; slot++) fill(slot, slot)
   const geometry = new THREE.InstancedBufferGeometry()
   geometry.setIndex(new THREE.BufferAttribute(QUAD_INDICES, 1))
   geometry.setAttribute('position', new THREE.BufferAttribute(QUAD_POSITIONS, 3))
@@ -315,7 +319,15 @@ export function buildParticleGeometry(p: AmbientParticles, initial?: Float32Arra
   if (tint) geometry.setAttribute('aBirthTint', new THREE.InstancedBufferAttribute(tint, 4))
   geometry.instanceCount = instances
   if (nested) geometry.setAttribute('aNestedParent', new THREE.InstancedBufferAttribute(nested.childPath, 3))
-  return { geometry, instances, nestedPaths: nested?.paths }
+  function refill(first: number) {
+    // Reconstruct the entire derived state from the source birth ordinal,
+    // including frame, tint, rotation and size. Ring indices are not seeds.
+    for (let slot = 0; slot < geometry.instanceCount; slot++) fill(first + slot, slot)
+    for (const attribute of Object.values(geometry.attributes)) {
+      if (attribute instanceof THREE.InstancedBufferAttribute) attribute.needsUpdate = true
+    }
+  }
+  return { geometry, instances, nestedPaths: nested?.paths, refill }
 }
 
 const QUAD_POSITIONS = new Float32Array(12)
@@ -327,6 +339,7 @@ export interface AmbientParticleBuildOptions {
   onProgress?: () => void
   /** Map scene GLBs: steady rows repeat authored force windows per effect cycle. */
   mapParticles?: boolean
+  speedHistory?: SpeedHistory
 }
 
 function mapForceCycle(entry: AmbientParticles, mapParticles: boolean): number | undefined {
@@ -368,6 +381,8 @@ export async function buildAmbientParticles(
   if (wotbNestedRates?.schema === 1 && Array.isArray(wotbNestedRates.layers)) {
     for (const row of wotbNestedRates.layers) if (row?.parentPath !== undefined || row?.parentBurst !== undefined) entries.push(row)
   }
+  const speeds = speedWindows(options.mapParticles ? undefined : gltf.scene.userData.wotbSpeedRates, options.speedHistory)
+  entries.push(...speeds.keys())
   const group = new THREE.Group()
   group.name = 'AmbientParticles'
   const materials: THREE.ShaderMaterial[] = []
@@ -379,7 +394,7 @@ export async function buildAmbientParticles(
     const orientations = [1, 2, 4, 8].filter(bit => (entry.orientation ?? 1) & bit)
     const maxPerEmitter = Math.min(MAX_EMITTER_INSTANCES, Math.floor(MAX_SCENE_INSTANCES / orientations.length))
     const window = options.mapParticles ? fixedBirthWindow(entry, maxPerEmitter) : undefined
-    const instances = window?.initial.length ?? particleInstanceCount(entry, maxPerEmitter)
+    const instances = speeds.get(entry)?.initial.length ?? window?.initial.length ?? particleInstanceCount(entry, maxPerEmitter)
     if (!Number.isSafeInteger(instances) || instances <= 0 || instances > maxPerEmitter) continue
     candidates.push({ entry, orientations, window })
   }
@@ -408,7 +423,7 @@ export async function buildAmbientParticles(
       return { group, materials }
     }
     const limit = Math.min(MAX_EMITTER_INSTANCES, Math.floor(remaining / orientations.length))
-    const instances = window?.initial.length ?? particleInstanceCount(entry, limit)
+    const instances = speeds.get(entry)?.initial.length ?? window?.initial.length ?? particleInstanceCount(entry, limit)
     if (!Number.isSafeInteger(instances) || instances <= 0 || instances > limit) continue
     const cost = instances * orientations.length
 
@@ -423,9 +438,11 @@ export async function buildAmbientParticles(
         return { group, materials }
       }
       if (!texture) continue
-      const built = buildParticleGeometry(entry, window?.initial)
+      const speed = speeds.get(entry)
+      const built = buildParticleGeometry(entry, speed?.initial ?? window?.initial)
       geometry = built.geometry
       const sample = window?.bind(geometry.getAttribute('aState'))
+      const speedPhase = speed?.bind(geometry, built.refill)
       nestedPaths = built.nestedPaths
       const jitter = entry.layerLoop?.startJitter
       const offset = entry.offset + (jitter ? hash(jitter[0]) * jitter[1] : 0)
@@ -437,6 +454,10 @@ export async function buildAmbientParticles(
         }, texture, particleCycle(entry, instances), nestedPaths)
         bindEffectCues(material, entry)
         if (sample) bindParticleWindow(material, sample)
+        if (speedPhase) {
+          material.userData.speedRate = true
+          bindParticleWindow(material, time => { material.uniforms.uTime.value = speedPhase(time) })
+        }
         createdMaterials.push(material)
         material.userData.startEvent = entry.startEvent
         if (entry.destructibleId !== undefined) {

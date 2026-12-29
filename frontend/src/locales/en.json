@@ -2492,6 +2492,8 @@
     "appearance_paint_preview_replay": "Replay camouflage",
     "appearance_preview_replay": "Replay attachment",
     "appearance_preview_state": "Attachment state",
+    "appearance_preview_speed": "Preview vehicle speed",
+    "appearance_preview_speed_unset": "Not specified",
     "appearance_state_garage": "Garage",
     "appearance_state_battle": "Battle idle",
     "appearance_state_idle": "Idle",

@@ -131,7 +131,7 @@ export function verifyEffectCues(view, label, effects) {
 
 // Independent Hermite polynomial and per-step accumulation, checked against
 // actual instance attributes. A submitted quad alone cannot prove a birth.
-function rateAt({ keys, hold }, time) {
+export function rateAt({ keys, hold }, time) {
   const i = keys.findIndex(key => key[0] > time)
   if (i < 0) return keys.at(-1)[1]
   if (i === 0 || hold[i - 1]) return keys[Math.max(0, i - 1)][1]

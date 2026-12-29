@@ -1,6 +1,7 @@
 import { GLB_BUFFER } from '@gltf-transform/core'
 import { expect, it } from 'vitest'
 import { motionPoseSamples } from './verify-motion-cues.mjs'
+import { hostPoseChannels } from './verify-camouflage-host.mjs'
 
 function fixture() {
   const values = new Float32Array([0, 5, 0, 0, 0, 5, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0])
@@ -81,6 +82,35 @@ it('probes turret poses from the binary track with an independent signed input s
   scene.extras.wotbTurretMotion.bindings = { cue }
   scene.extras.wotbAttachmentMotion = { cue: [] }
   expect(() => motionPoseSamples(doc, scene)).toThrow()
+})
+
+it('rejects incompatible legacy clocks or concurrent writes in a turret scene', () => {
+  const { doc, scene, clip } = fixture()
+  delete scene.extras.wotbAttachmentMotion
+  clip.extras.wotbMotionClock.playbackRate = 1
+  scene.extras.wotbTurretMotion = { schema: 1, bindings: { cue: { period: 1, thresholdDeg: 100 } } }
+  for (const fault of [{ wotbAttachmentOnce: [] }, { wotbAttachmentLoopStart: 0 }, { wotbAttachmentRelayPeriod: 0 }]) {
+    const conflict = { extras: { ...scene.extras, ...fault } }
+    expect(() => motionPoseSamples(doc, conflict)).toThrow(/conflicts/)
+  }
+  doc.json.animations.push({ ...clip, name: 'another' })
+  scene.extras.wotbPreviewAnimations.push(1)
+  expect(() => motionPoseSamples(doc, scene)).toThrow(/Competing/)
+  scene.extras.wotbPreviewAnimations.pop()
+  expect(motionPoseSamples(doc, scene)).toHaveLength(10)
+})
+
+it('predicts the observed turn from binary channels and exact alarm instants', () => {
+  const { doc, scene, clip } = fixture()
+  delete scene.extras.wotbAttachmentMotion
+  clip.extras.wotbMotionClock.playbackRate = 1
+  scene.extras.wotbTurretMotion = { schema: 1, bindings: { cue: { period: .25, thresholdDeg: 100 } } }
+  const input = { start: 0, early: .3, turn: .5, reveal: 2.25, later: 8, angleDeg: 100 }
+  const checks = hostPoseChannels(doc, scene, input)
+  expect(checks[0]).toEqual({ name: 'arm', property: 'position', rest: [0, 0, 0], reveal: [1.75, 0, 0], later: [5, 0, 0] })
+  expect(checks[1].later).toEqual([0, 0, 1, 0])
+  expect(hostPoseChannels(doc, scene, { ...input, turn: .5000000000000001 })[0].reveal).toEqual([1.5, 0, 0])
+  expect(hostPoseChannels(doc, scene, { ...input, angleDeg: 99.99 })[0].reveal).toEqual([0, 0, 0])
 })
 
 it('samples the idle from zero at its own activation deadline after a separate intro', () => {
