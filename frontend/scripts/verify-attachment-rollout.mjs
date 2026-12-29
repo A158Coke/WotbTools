@@ -123,7 +123,7 @@ async function inspectPackage(files, readFile) {
       verifyRateOwners(json, true)
       for (const [scene, { part, state, references: registrations }] of references) {
         const selected = json.scenes[scene ?? json.scene ?? 0]
-        await verifyRateRegistrations(registrations, selected.extras, json)
+        await verifyRateRegistrations(registrations, selected.extras, json, doc.resources)
         recordSupport(verified, selected.extras?.wotbPreviewSupport, part, state, file, scene ?? json.scene ?? 0)
         for (const action of verifyIgnoredActions(selected.extras?.wotbPreviewSupport, readFile)) {
           verified.ignoredActions ??= []

@@ -1,6 +1,10 @@
 import { attachmentMeshParticleVertex, attachmentMeshParticleFragment } from './attachmentMeshParticleShaders.js'
 import * as THREE from 'three'
 import { bindEffectCues, validEffectCues, type EffectCues } from '../playback/mapEffectClock.js'
+import { detachedMeshRows } from './detachedMeshAdapter.js'
+import { detachedMeshGeometry } from './detachedMeshSchema.js'
+import { linearParticleSampler } from '../playback/particleTextures.js'
+import { bindDetachedMeshMotion, detachedMeshBirths, detachedMeshSlots, type DetachedMeshMotion } from './detachedMeshMotion.js'
 import { registerSoftParticleClock } from '../particleDepth.js'
 import { createParticleBirthClock } from '../playback/particleTimeline.js'
 import { bindMeshTimeline, validMeshTimeline, type MeshTimeline } from './meshParticleTimeline.js'
@@ -23,7 +27,8 @@ type VertexAnimation = {
   speed: number[]
   randomFrameOnStart: boolean
 }
-type MeshParticle = {
+export type MeshParticle = {
+  detached?: DetachedMeshMotion
   name: string
   mesh: number
   texture: number
@@ -109,6 +114,7 @@ function validMotion(p: MeshParticle) {
 
 function isMeshParticle(value: unknown): value is MeshParticle {
   if (!value || typeof value !== 'object') return false
+  if ('detachedBurst' in value || 'detached' in value) return false
   const p = value as MeshParticle
   return typeof p.name === 'string'
     && [p.mesh, p.texture, p.alphaSteps].every(n => Number.isSafeInteger(n) && n >= 0)
@@ -193,8 +199,9 @@ export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture
       MESH_NO_SCALE: p.ignoreWorldScale ? 1 : 0,
       MESH_WORLD_FACING: p.worldFacing ? 1 : 0,
       SOFT_PARTICLES: p.softDepthSlope === undefined ? 0 : 1,
-      MESH_MOTION: p.motion ? 1 : 0,
-      MESH_TIMELINE: p.motion?.schema === 2 ? 1 : 0,
+      MESH_MOTION: p.motion || p.detached ? 1 : 0,
+      MESH_TIMELINE: p.motion?.schema === 2 || p.detached ? 1 : 0,
+      MESH_DETACHED_BURST: p.detached ? 1 : 0,
       MESH_EROSION: erosion ? 1 : 0,
       MESH_FIXED_BASIS: p.fixedBasis ? 1 : 0,
       MESH_FLOW: p.flow && flow ? 1 : 0,
@@ -381,13 +388,15 @@ function collectMaterials(material: THREE.Material | THREE.Material[] | null | u
 export async function buildAttachmentMeshParticles(
   { scene, parser }: { scene: THREE.Object3D; parser?: GLTF['parser'] },
   accept: (raw: unknown) => boolean = () => true,
-  options: { stale?: () => boolean; onProgress?: () => void } = {},
+  options: { stale?: () => boolean; onProgress?: () => void; allowDetached?: boolean } = {},
 ) {
   const group = new THREE.Group()
   group.name = 'AttachmentMeshParticles'
   const materials: THREE.ShaderMaterial[] = []
-  const rows: unknown = scene.userData.ambientMeshParticles
-  if (!parser || !Array.isArray(rows) || options.stale?.()) return { group, materials }
+  if (!parser || options.stale?.()) return { group, materials }
+  const ordinary: unknown = scene.userData.ambientMeshParticles
+  const rows = Array.isArray(ordinary) ? ordinary.filter(accept).filter(isMeshParticle) : []
+  rows.push(...detachedMeshRows(scene, options.allowDetached === true).filter(accept))
   const unusedMaterials = new Set<THREE.Material>()
   const mountedGeometries = new Set<THREE.BufferGeometry>()
   const discardedGeometries = new Set<THREE.BufferGeometry>()
@@ -398,8 +407,10 @@ export async function buildAttachmentMeshParticles(
     }
     return null
   }
-  const meshes = await Promise.all(rows.filter(accept).filter(isMeshParticle).map(async p => {
+  const meshes = await Promise.all(rows.map(async p => {
     if (options.stale?.()) return null
+    const births = p.detached && detachedMeshBirths(p.detached, 2400)
+    if (p.detached && !births?.length) return null
     const maskTexture = p.nativeAtlas?.maskTexture ?? p.mask?.texture
     const flowTexture = p.nativeAtlas?.flowTexture ?? p.flow?.texture
     const [source, rawTexture, rawMask, rawFlow, rawNoise, rawVertex] = await Promise.all([
@@ -419,13 +430,15 @@ export async function buildAttachmentMeshParticles(
     if (options.stale?.() || !(source instanceof THREE.Mesh) || !source.geometry.hasAttribute('uv') || !texture
       || (maskTexture !== undefined && !mask) || (flowTexture !== undefined && !flow) || (p.noise && !noise)
       || (p.vertexAnimation && (!vertex || !source.geometry.hasAttribute('normal')))
+      || (p.detached && (!detachedMeshGeometry(source.geometry)
+        || ![texture, mask, vertex].every(t => t && linearParticleSampler(t, THREE.RepeatWrapping))))
       || (p.vertexColors && source.geometry.getAttribute('color')?.itemSize !== 4)) {
       if (source instanceof THREE.Mesh && source.geometry) discardedGeometries.add(source.geometry)
       return null
     }
     mountedGeometries.add(source.geometry)
     options.onProgress?.()
-    const slots = p.lifeVariation === undefined ? 1 : meshBirthSlots(p)
+    const slots = p.detached ? detachedMeshSlots(p.detached) : p.lifeVariation === undefined ? 1 : meshBirthSlots(p)
     return Array.from({ length: slots }, (_, slot) => {
       const material = makeMeshParticleMaterial(p, texture, mask, flow, noise, vertex, slot)
       material.userData.startEvent = p.startEvent
@@ -434,7 +447,10 @@ export async function buildAttachmentMeshParticles(
       mesh.name = p.name
       mesh.matrixAutoUpdate = false
       mesh.matrix.fromArray(p.matrix)
-      bindMeshMotion(mesh, p)
+      if (p.detached && births) {
+        mesh.frustumCulled = false
+        bindDetachedMeshMotion(p.detached, births, slot, material)
+      } else bindMeshMotion(mesh, p)
       if (p.sortOrigin) mesh.userData.attachmentParticleSortOrigin = new THREE.Vector3().fromArray(p.sortOrigin)
       return mesh
     })

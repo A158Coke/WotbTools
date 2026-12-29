@@ -7,6 +7,9 @@ export const attachmentMeshParticleVertex = () => `
 
       uniform vec3 uLodDistances;
       uniform vec3 uMotionDisplacement;
+      #if MESH_DETACHED_BURST
+        uniform vec3 uMeshTimeline;
+      #endif
       uniform mat3 uMotionBasis;
       uniform mat3 uFixedBasis;
       uniform vec4 uLodMask;
@@ -28,6 +31,9 @@ export const attachmentMeshParticleVertex = () => `
       #include <logdepthbuf_pars_vertex>
       ${softParticleDistance}
       void main() {
+        #if MESH_DETACHED_BURST
+          if (uMeshTimeline.x < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+        #endif
         vAtlasUv = uv;
         #if MESH_VERTEX_COLOR
           vMeshVertexColor = color;
@@ -165,7 +171,7 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
       void main() {
         float elapsed = uTime - uOffset + uPrewarm;
         if (vLodActive < 0.5) discard;
-        #if !SINGLE_LOOP
+        #if !SINGLE_LOOP && !MESH_DETACHED_BURST
           if (uTime < uOffset || (uStopAt >= 0.0 && uTime >= uStopAt) || (uRepeatCount > 0.0 && elapsed >= uDuration * uRepeatCount)) discard;
         #endif
         #if PLAY_ONCE

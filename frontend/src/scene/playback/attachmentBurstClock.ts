@@ -7,7 +7,11 @@ import { completedTicks, firstTickAfter, particleHz } from './particleTicks.js'
 const unit = 2 ** 32
 const threshold = particleHz * unit
 
-export function detachedBirths(p: AmbientParticles, limit: number): { tick: number; initial: number }[] | null {
+type BurstTiming = Pick<AmbientParticles, 'count' | 'countVariation'> & {
+  detachedBurst?: Pick<NonNullable<AmbientParticles['detachedBurst']>, 'finish' | 'gap' | 'end'>
+}
+
+export function detachedBirths(p: BurstTiming, limit: number): { tick: number; initial: number }[] | null {
   const burst = p.detachedBurst
   if (!burst || !Number.isSafeInteger(limit) || limit < 0) return null
   const { finish, gap, end } = burst

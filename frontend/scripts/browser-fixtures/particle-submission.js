@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { detachedMeshSlots } from '../../src/scene/tankViewer/detachedMeshMotion.ts'
 import { nestedRateCounts } from '../../src/scene/playback/ambientParticleSchema.ts'
 
 // Submission measures the first color pass, not non-transparent pixel coverage.
@@ -25,8 +26,13 @@ function slotCount(row) {
   return Math.ceil(row.rate * Math.min(window, row.life + row.lifeVariation))
 }
 
+function detachedSlot(mesh) {
+  return mesh.material.defines.MESH_DETACHED_BURST === 1
+}
+
 function timedPlanes(group, meshLayer, entries, timed) {
-  const bound = group.children.filter(mesh => mesh.material.defines[meshLayer ? 'MESH_TIMELINE' : 'SPRITE_TIMELINE'])
+  const bound = group.children.filter(mesh => meshLayer
+    ? mesh.material.defines.MESH_TIMELINE && !detachedSlot(mesh) : mesh.material.defines.SPRITE_TIMELINE)
   const timedRows = entries.filter(row => (meshLayer ? row.motion : row.follow)?.schema === 2)
   if (bound.length !== timedRows.length) throw new Error('粒子时间轴绑定数量不符')
   for (const [i, mesh] of bound.entries()) if (!hidden(mesh)) timed.push([mesh, timedRows[i]])
@@ -57,6 +63,7 @@ export function measureParticleLayers(model, map) {
       observeMesh(mesh, totals)
       const dropped = mesh.material.userData.curveBudgetDropped
       if (dropped?.length) droppedCurves.push({ group: group.parent?.name, index, fields: dropped })
+      if (meshLayer && detachedSlot(mesh)) continue
       if (mesh.material.defines.SINGLE_LOOP && !hidden(mesh)) pulses.push(mesh)
       if (index === nextSlot && entryIndex < entries.length) {
         nextSlot += meshLayer ? slotCount(entries[entryIndex]) : 1
@@ -66,21 +73,31 @@ export function measureParticleLayers(model, map) {
       if (cues) effects.push([mesh, cues.keys])
     }
   }
-  function collectMeshLayers(groups, ambientSprites, ambientMeshParticles) {
-    if (!ambientSprites && !ambientMeshParticles) return
+  function collectMeshLayers(groups, { ambientSprites, ambientMeshParticles, wotbDetachedMeshes }) {
+    if (!ambientSprites && !ambientMeshParticles && !wotbDetachedMeshes) return
     sprites.expected += ambientSprites?.filter(matches).length ?? 0
-    for (const row of ambientMeshParticles ?? []) if (matches(row)) meshes.expected += slotCount(row)
+    const rows = (ambientMeshParticles ?? []).filter(matches)
+    const ordinary = rows.reduce((n, row) => n + slotCount(row), 0)
+    const detached = (wotbDetachedMeshes?.layers ?? []).reduce((n, row) => n + detachedMeshSlots(row), 0)
+    meshes.expected += ordinary + detached
+    // Detached slots also use MESH_TIMELINE, but one logical row owns
+    // several meshes. An extra legacy mesh must not hide a missing slot.
+    const slots = groups.filter(group => group.name === 'AttachmentMeshParticles').flatMap(group => group.children)
+    if ((detached || slots.some(detachedSlot)) && (slots.length !== ordinary + detached
+      || slots.some((mesh, index) => detachedSlot(mesh) !== (index >= ordinary)))) {
+      throw new Error('挂件网格粒子脱离挂点的槽位数量或顺序不符')
+    }
     for (const group of groups) {
       if (group.name === 'AmbientSprites') observePlanes(group, sprites, (ambientSprites ?? []).filter(matches), timedSprites)
       if (group.name === 'AttachmentMeshParticles') {
-        observePlanes(group, meshes, (ambientMeshParticles ?? []).filter(matches), timelines)
+        observePlanes(group, meshes, rows, timelines)
       }
     }
   }
   function collect(node) {
-    const { ambientParticles, wotbNestedRates, wotbDetachedRates, ambientSprites, ambientMeshParticles } = node.userData
+    const { ambientParticles, wotbNestedRates, wotbDetachedRates } = node.userData
     const groups = (map?.root ?? node).children
-    collectMeshLayers(groups, ambientSprites, ambientMeshParticles)
+    collectMeshLayers(groups, node.userData)
     if (!ambientParticles && wotbNestedRates === undefined && wotbDetachedRates === undefined) return
     const nested = nestedRateCounts(wotbNestedRates)
     counts.expected += nested.expected
