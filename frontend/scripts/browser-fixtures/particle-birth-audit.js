@@ -150,7 +150,7 @@ export function verifyRateBirths(renderer, view, camera, label, rows) {
     for (let tick = 1; tick / 60 <= row.birthWindow[1]; tick++) {
       const time = tick / 60
       const rate = rateAt(row.countSegments, time) + rateAt(row.countVariationSegments, time) * hash(tick - 1)
-      const exact = row.orderedWorldForces && !row.constantForces && !row.countVariation && row.countSegments.keys.length === 1
+      const exact = row.orderedWorldForces && !row.countVariation && row.countSegments.keys.length === 1
       remainder += rate / 60
       const count = exact ? Math.floor(tick * rate / 60) - born.length : Math.trunc(remainder)
       remainder -= count

@@ -80,7 +80,7 @@ describe('ordered wind bursts on moving sockets', () => {
     for (const change of invalid) expect(particlesEntry({ ...row, ...change }), JSON.stringify(change)).toBe(false)
   })
 
-  it.each([[10, .1, 1], [10, .3, 3], [40, .5, 20]])('keeps %i/s births on the same ticks with and without a socket', (count, end, total) => {
+  it.each([[10, .1, 1], [10, .2, 2], [10, .3, 3], [40, .5, 20]])('keeps %i/s births on the same ticks with and without a socket', (count, end, total) => {
     const row = socket()
     row.count = count
     row.birthWindow = [0, end]
@@ -96,6 +96,33 @@ describe('ordered wind bursts on moving sockets', () => {
     expect(births!.at(-1)).toBe(end)
     expect(mapBurstBirths(still, total)).toEqual(births)
     expect(mapBurstBirths(still, total - 1)).toBeNull()
+    const constantForces = [{ mode: 1, power: [1, 1, 1] as [number, number, number], window: [0, 2] as [number, number] }]
+    const mixed = { ...still, constantForces }
+    expect(particlesEntry(mixed)).toBe(true)
+    expect(mapBurstBirths(mixed, total)).toEqual(births)
+    const movingMixed = { ...row, constantForces }
+    expect(particlesEntry(movingMixed)).toBe(true)
+    expect(mapBurstBirths(movingMixed, total)).toEqual(births)
+    const { geometry } = buildParticleGeometry(mixed)
+    expect(geometry.instanceCount).toBe(total)
+    expect(geometry.getAttribute('aState').getX(total - 1)).toBe(Math.fround(end))
+    geometry.dispose()
+  })
+
+  it('binds stationary stretches to the full effect period without allocating every birth', () => {
+    const row: AmbientParticles = { ...socket(), duration: 10000, offset: 0, count: 2, life: 2.5, lifeVariation: .6,
+      birthWindow: [0, 10000], clearOnRestart: true, stretchVelocity: [1, 0], speed: .0001,
+      orderedWorldForces: undefined, frequencyWinds: undefined, socketStepPoses: undefined,
+      mapSingleCycle: undefined, repeatCount: undefined }
+    expect(particlesEntry(row)).toBe(true)
+    const { geometry, instances } = buildParticleGeometry(row)
+    expect(instances).toBe(7)
+    expect(geometry.getAttribute('aState').getX(0)).toBe(.5)
+    geometry.dispose()
+    for (const bad of [{ stretchVelocity: undefined }, { countVariation: 1 }, { prewarm: 1 },
+      { repeatCount: 1 }, { birthWindow: [0, 1] }, { count: 9000 }, { mapSingleCycle: true }]) {
+      expect(particlesEntry({ ...row, ...bad })).toBe(false)
+    }
   })
 
   it('also accepts a single velocity gust on an explicit one-shot curve, never on a steady loop', () => {

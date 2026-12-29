@@ -86,6 +86,7 @@ export const attachmentMeshParticleVertex = () => `
         #if SOFT_PARTICLES
           vSoftDistance = -center.z;
         #endif
+        // @garageFogView
         gl_Position = projectionMatrix * center;
         #include <logdepthbuf_vertex>
       }`
@@ -285,6 +286,7 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
           vec4 maskRect = uMaskRects[min(frame, MASK_FRAMES - 1)];
           color *= texture2D(uMask, maskRect.xy + vAtlasUv * maskRect.zw * uMaskUvScale + uUvMotion.zw);
         #endif
+        // @garageFogColor color
         #if MESH_PREMULTIPLIED
           // The mesh shader uses ONE, INV_SRC_ALPHA without the sprite shader's fuse step.
           // Composite identical stationary births as a geometric series.

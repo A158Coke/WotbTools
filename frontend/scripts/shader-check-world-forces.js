@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { windNoiseSize } from '../src/scene/particleWindNoise.js'
 import { particlesEntry } from '../src/scene/playback/ambientParticleSchema.js'
 import { makeParticleMaterial } from '../src/scene/playback/ambientParticleShaders.js'
-import { buildParticleGeometry } from '../src/scene/playback/ambientParticles.js'
+import { buildParticleGeometry, particleCycle } from '../src/scene/playback/ambientParticles.js'
 
 const width = 384, height = 192, scale = 256
 const ages = [-1, 0, 12, 36, 48, 59, 74, 76, 59, 36, 12, 0, -1]
@@ -147,6 +147,47 @@ function verifyCurvedRestart(renderer, target, camera, white) {
   return 2 * samples.length
 }
 
+// Exercise the two timelines exported for a finite clearing effect and a
+// stationary stretch with a long period. Check both sides, then rewind.
+function verifyClearingBirths(renderer, target, camera, white) {
+  const base = { ...fixture(0), frequencyWinds: undefined, orderedWorldForces: undefined,
+    birthSpeed: undefined, velocitySegments: undefined, speed: 0, count: 3, life: 2,
+    countSegments: undefined, countVariationSegments: undefined, constantForces: undefined,
+    birthWindow: undefined, spawnWindow: [0, .5] }
+  const prefix = { ...base, duration: 1, repeatCount: 2 }
+  const tail = { ...base, duration: 2.5, repeatCount: 1, offset: 2 }
+  const steady = { ...base, count: 2, speed: .0001, stretchVelocity: [1, 0], life: 2.5, lifeVariation: .6,
+    spawnWindow: undefined, birthWindow: [0, 10000], duration: 10000, repeatCount: undefined, clearOnRestart: true }
+  const pixel = new Uint8Array(4)
+  let checks = 0
+  for (const [row, samples] of [
+    [prefix, [[.25, false], [.5, true], [.99, true], [1, false], [1.25, false], [1.5, true], [2, false]]],
+    [tail, [[2, false], [2.5, true], [3.25, true], [4.25, true], [4.5, false]]],
+    [steady, [[.25, false], [.5, true], [9999.75, true], [10000, false], [10000.25, false], [10000.5, true]]],
+  ]) {
+    if (!particlesEntry(row)) throw new Error('Invalid clearing clock fixture')
+    const { geometry, instances } = buildParticleGeometry(row)
+    if (row === steady) for (let i = 0; i < instances; i++) geometry.getAttribute('aMotion').setXYZ(i, 0, 1, 0)
+    const material = makeParticleMaterial(row, white, particleCycle(row, instances))
+    const scene = new THREE.Scene().add(new THREE.Mesh(geometry, material))
+    scene.background = new THREE.Color(0)
+    try {
+      for (const [time, on] of [...samples, ...samples.toReversed()]) {
+        material.uniforms.uTime.value = time
+        renderer.render(scene, camera)
+        renderer.readRenderTargetPixels(target, width / 2, height / 2, 1, 1, pixel)
+        if (!!pixel[0] !== on) throw new Error('Incorrect particle clearing at ' + time)
+        checks++
+      }
+    } finally {
+      geometry.dispose()
+      material.uniforms.uFrameRects.value.dispose()
+      material.dispose()
+    }
+  }
+  return checks
+}
+
 export function verifyWorldForces(renderer) {
   const white = new THREE.DataTexture(new Uint8Array(4).fill(255), 1, 1)
   white.needsUpdate = true
@@ -159,6 +200,7 @@ export function verifyWorldForces(renderer) {
   try {
     renderer.setRenderTarget(target)
     checks += verifyCurvedRestart(renderer, target, camera, white)
+    checks += verifyClearingBirths(renderer, target, camera, white)
     for (const [frequency, column, percent, backward, flip] of [
       [0, 0, 0, 100, false], [2 ** -23, 0, 0, 100, false], [.5, 0, 99, 0, true],
       [.5, 7, 84, 15, true], [.5, 7, 85, 15, false],

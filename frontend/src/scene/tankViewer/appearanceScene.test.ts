@@ -422,6 +422,103 @@ describe('armor appearance scene', () => {
     }
   })
 
+  function turretPreview(key: string) {
+    const scene = new THREE.Scene(), tank = new THREE.Group()
+    scene.add(tank)
+    const root = new THREE.Group(), cover = new THREE.Bone(), idle = new THREE.Bone()
+    cover.name = 'cover'
+    idle.name = 'idle'
+    root.add(cover, idle)
+    root.userData.wotbPreviewAnimations = [0, 1]
+    root.userData.wotbTurretMotion = { schema: 1, bindings: { open: { period: 1, thresholdDeg: 100 } } }
+    root.userData.wotbAttachmentMotion = { idle: [{ at: 0, repeats: -1 }] }
+    const garage = new THREE.Group()
+    garage.userData.wotbPreviewAnimations = []
+    const animations = ['open', 'idle'].map((name, index) => {
+      const duration = index ? 4 : 1.5
+      const clip = new THREE.AnimationClip(name, duration, [
+        new THREE.VectorKeyframeTrack((index ? 'idle' : 'cover') + '.position',
+          [0, duration], [0, 0, 0, duration, 0, 0]),
+      ])
+      clip.userData.wotbMotionClock = { duration, playbackRate: 1, rewindOnFinish: false }
+      return clip
+    })
+    const file = 'skins/' + key + '.glb'
+    models.set('/camouflage/' + file, { scene: root, scenes: [root, garage], animations })
+    const preview = { file, states: { battle: { scene: 0 }, garage: { scene: 1 } } }
+    const select = (paintState: AttachmentState, paintReplay = 0) => host.select({
+      tankId: 5, attachment: null, garage: null, paintState, paintReplay,
+      paint: { key, names: {}, kind: [], presets: { '5': { preview } } },
+    })
+    let angle = 0, visible = true
+    const getTurretDeg = vi.fn(() => angle)
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5, getTurretDeg,
+      paintAllowed: () => visible, garageAllowed: () => false, disposeDetachedModel: vi.fn(),
+    })
+    function show(now: number, degrees: number, active = true) {
+      angle = degrees
+      visible = active
+      host.show(now)
+    }
+    return { host, select, show, cover, idle, root, tank, getTurretDeg }
+  }
+
+  it('records hidden turret changes without advancing the hidden skin or other sessions', async () => {
+    const view = turretPreview('turret-armor'), other = turretPreview('turret-other')
+    try {
+      expect(await view.select('battle')).toEqual({ paint: 'unsupported' })
+      await other.select('battle')
+      view.show(10, 0)
+      other.show(10, 0)
+      view.show(10.5, 120, false)
+      view.show(11.5, 120, false)
+      expect(view.root.visible).toBe(false)
+      expect(view.host.getVisualModel()).toBe(view.tank)
+      expect(view.cover.position.x).toBe(0)
+      expect(view.idle.position.x).toBe(0)
+      view.show(12.25, 0)
+      other.show(12.25, 0)
+      // The changes observed at 10.5 and 12.25 apply at alarms 11 and 13.
+      expect(view.cover.position.x).toBeCloseTo(1.25)
+      expect(view.idle.position.x).toBeCloseTo(2.25)
+      expect(other.cover.position.x).toBe(0)
+      view.show(13.5, 0)
+      expect(view.cover.position.x).toBeCloseTo(1)
+    } finally {
+      view.host.dispose()
+      other.host.dispose()
+    }
+  })
+
+  it('ignores hidden turret observations before first display, on replay and after deselection', async () => {
+    const view = turretPreview('turret-restart')
+    try {
+      await view.select('battle')
+      view.show(0, 120, false)
+      expect(view.getTurretDeg).not.toHaveBeenCalled()
+      view.show(4, -120)
+      expect(view.cover.position.x).toBe(0)
+      view.show(5.5, -120)
+      expect(view.cover.position.x).toBeCloseTo(.5)
+      await view.select('battle', 1)
+      view.getTurretDeg.mockClear()
+      view.show(6, 120, false)
+      expect(view.getTurretDeg).not.toHaveBeenCalled()
+      view.show(11, 0)
+      expect(view.cover.position.x).toBe(0)
+      expect(await view.select('garage')).toEqual({})
+      view.getTurretDeg.mockClear()
+      view.show(12, 120, false)
+      view.show(13, 120)
+      view.host.clearTank()
+      view.show(14, 0, false)
+      expect(view.getTurretDeg).not.toHaveBeenCalled()
+    } finally {
+      view.host.dispose()
+    }
+  })
+
   it('restarts a cached skin visibility track when switching states and preserves rig visibility', async () => {
     const scene = new THREE.Scene()
     const tank = new THREE.Group()

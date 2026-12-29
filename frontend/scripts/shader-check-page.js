@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { sampleHeightBlend } from './shader-check-height-blend.js'
 import { sampleParticleDepth, verifyClearedBurst, verifyPulseSteps } from './shader-check-particle-depth.js'
+import { verifyGarageFog } from './shader-check-garage-fog.js'
 import { verifyWorldForces } from './shader-check-world-forces.js'
 import {
   makeLightmappedMaterial, makeBlendLayerMaterial, makeSkyMaterial,
@@ -463,6 +464,8 @@ ambientScene.add(spriteMesh, flowSpriteMesh, curveSpriteMesh, particleMesh)
   verifyClearedBurst(renderer)
   verifyClearedBurst(logRenderer)
   built.push('clear-on-restart', 'clear-on-restart(logdepth)')
+  const garageSamples = verifyGarageFog(renderer) + verifyGarageFog(logRenderer)
+  built.push('garage fog (normal + logdepth, ' + garageSamples + ' samples)')
   const worldChecks = verifyWorldForces(renderer) + verifyWorldForces(logRenderer)
   built.push('ordered world forces (normal + logdepth, ' + worldChecks + ' samples)')
   const heightBlend = [

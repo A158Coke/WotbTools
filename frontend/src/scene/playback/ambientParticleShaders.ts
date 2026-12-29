@@ -278,6 +278,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         #endif
         ${softParticleVertex}
         gl_Position = projectionMatrix * center;
+        // @garageFogView
         // @mapFogView center.xyz
         #include <logdepthbuf_vertex>
       }`
@@ -436,7 +437,7 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
     vertexShader: ambientParticleVertex(p),
     fragmentShader: ambientParticleFragment(p.blend),
     ...particleBlendState(p.blend),
-    userData: { mapFog: p.mapFog },
+    userData: { mapFog: p.mapFog, environmentFog: p.environmentFog },
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,

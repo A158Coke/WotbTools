@@ -43,6 +43,7 @@ type MeshParticle = {
   vertexBirth?: { amplitude: number; maskScaleVariation: number[]; frameSeed: number }
   uvScale?: number[]
   softDepthSlope?: number
+  environmentFog?: true
   doubleSided?: boolean
   backSide?: boolean
   vertexColors?: boolean
@@ -125,6 +126,7 @@ function isMeshParticle(value: unknown): value is MeshParticle {
     && (p.uvScale === undefined || vector(p.uvScale, 2))
     && (p.vertexColors === undefined || typeof p.vertexColors === 'boolean')
     && (p.fresnel === undefined || (vector(p.fresnel, 2) && p.fresnel[0] >= 0 && p.fresnel[0] <= 1 && p.fresnel[1] > 0))
+    && (p.environmentFog === undefined || p.environmentFog === true)
     && (p.softDepthSlope === undefined || (Number.isFinite(p.softDepthSlope) && p.softDepthSlope > 0))
     && (p.noise === undefined || (p.noise && Number.isInteger(p.noise.texture) && p.noise.texture >= 0
       && vector(p.noise.rect, 4) && vector(p.noise.speed, 2) && Number.isFinite(p.noise.strength)))
@@ -247,6 +249,7 @@ export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture
       uLodDistances: { value: new THREE.Vector3().fromArray(p.lod?.distances ?? [0, 0, 0]) },
       uLodMask: { value: new THREE.Vector4().fromArray(p.lod?.active.map(Number) ?? [1, 1, 1, 1]) },
     },
+    userData: { environmentFog: p.environmentFog },
     vertexShader: attachmentMeshParticleVertex(),
     fragmentShader: attachmentMeshParticleFragment(p.blend),
     ...particleBlendState(p.blend),

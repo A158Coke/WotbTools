@@ -24,6 +24,7 @@ type PaintPreview = { scene: number; replay: number; partial?: boolean }
 type Layer = {
   show(active: boolean): void
   update?: (now: number) => void
+  observeTurret?: (now: number) => void
   selectPreview?: (preview: PaintPreview) => Promise<Outcome>
   dispose(): void
   effects?: ParticleEffects[]
@@ -99,7 +100,12 @@ export function createAppearanceScene(deps: {
     return {
       clear, getBounds: () => bounds, getLighting: () => lighting,
       getEffects: () => layer?.effects ?? [],
-      show(active: boolean, now?: number) { layer?.show(active); if (active && now !== undefined) layer?.update?.(now) },
+      show(active: boolean, now?: number) {
+        layer?.show(active)
+        if (now === undefined) return
+        if (active) layer?.update?.(now)
+        else layer?.observeTurret?.(now)
+      },
       select(next: string, load: (isCurrent: () => boolean) => Promise<LoadedLayer | null>, preview?: PaintPreview) {
         if (key !== next) {
           clear(); key = next
@@ -170,6 +176,7 @@ export function createAppearanceScene(deps: {
       return {
         skin,
         partial: fades.partial || skeleton?.partial,
+        observeTurret: skeleton?.observeTurret,
         effects: particles ? [particles] : [],
         attach() { skin.visible = false; deps.getScene().add(skin) },
         detach() { restoreTank(); skin.removeFromParent() },
@@ -242,6 +249,7 @@ export function createAppearanceScene(deps: {
         return selection
       },
       show(visible) { active?.show(visible) },
+      observeTurret(now) { active?.observeTurret?.(now) },
       update(now) { active?.update(now) },
       dispose() {
         requested = undefined
@@ -435,6 +443,12 @@ export function createAppearanceScene(deps: {
       const status = await promise
       if (status) results[kind] = status
     }))
+    // No garage selected is an explicit fog-free preview. If a garage
+    // was requested, a missing or unsupported profile is not proof of no fog.
+    if (garageChoice && !garage.getLighting()?.particleFog) {
+      if (paint.getEffects().some(effect => effect.requiresFogProfile)) results.paint ??= 'unsupported'
+      if (attachment.getEffects().some(effect => effect.requiresFogProfile)) results.attachment ??= 'unsupported'
+    }
     return results
   }
   return {
@@ -442,8 +456,10 @@ export function createAppearanceScene(deps: {
     renderScene(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
       const scene = deps.getScene()
       const effects = deps.paintAllowed() ? [...paint.getEffects(), ...attachment.getEffects()] : []
-      if (deps.garageAllowed()) effects.push(...garage.getEffects())
-      for (const effect of effects) effect.prepare(camera)
+      const garageVisible = deps.garageAllowed()
+      if (garageVisible) effects.push(...garage.getEffects())
+      const fog = garageVisible ? garage.getLighting()?.particleFog : undefined
+      for (const effect of effects) effect.prepare(camera, fog)
       particleDepth.render(renderer, scene, camera, effects.flatMap(effect => effect.roots), () => renderer.render(scene, camera))
     },
     hasGarage: () => deps.garageAllowed() && !!garage.getBounds(),

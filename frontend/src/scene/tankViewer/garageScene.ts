@@ -47,6 +47,9 @@ export async function prepareGarageScene(
     await configureGarageLighting(model, texture, deps.textureAnisotropy?.() ?? 1)
     lighting = await loadGarageLightRig(model, parser?.json?.asset?.extras?.wotbGarageLighting,
       texture, anchor.translation, matrix)
+    // The static fog distances are in client metres. The simple profile
+    // requires a rigid spawn transform in the viewer's metre frame.
+    if (lighting && !anchor.scale.every(scale => scale === 1)) lighting.particleFog = undefined
     model.applyMatrix4(matrix)
     const box = new THREE.Box3().setFromObject(model)
     const count = installMapMotion(model, { scene: model, animations })

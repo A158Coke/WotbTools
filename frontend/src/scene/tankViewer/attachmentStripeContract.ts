@@ -74,6 +74,7 @@ export type Stripe = {
   perspective: boolean
   randomOffset: boolean
   softDepthSlope: number | null
+  environmentFog?: true
   widthCurve: AlphaSegments
   color: AlphaSegments[]
   tint: AlphaSegments[]
@@ -134,6 +135,7 @@ function isStripe(value: unknown, path: boolean): value is Stripe {
   if (!value || typeof value !== 'object') return false
   const p = value as Stripe
   return validTiming(p) && validGeometry(p) && validParent(p.parent) && validPath(p, path)
+    && (p.environmentFog === undefined || p.environmentFog === true)
     && (p.softDepthSlope === null || (finite(p.softDepthSlope) && p.softDepthSlope > 0))
     && validAlphaSegments(p.widthCurve) && curves(p.color, 4) && curves(p.tint, 4)
     && (p.lod === undefined || (!!p.lod && vec(p.lod.distances, 4)
@@ -213,6 +215,7 @@ export function stripePlan(data: Record<string, unknown>) {
 export function makeMaterial(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | null) {
   return new THREE.ShaderMaterial({
     name: 'AttachmentParticleStripe',
+    userData: { environmentFog: p.environmentFog },
     uniforms: { uSprite: { value: texture }, uNoise: { value: noise }, uNoiseScale: { value: p.noise?.strength ?? 0 },
       uTime: { value: 0 }, ...softParticleUniforms(p.softDepthSlope ?? undefined) },
     defines: { STRIPE_NOISE: noise ? 1 : 0, SOFT_PARTICLES: p.softDepthSlope === null ? 0 : 1 },
@@ -223,7 +226,7 @@ export function makeMaterial(p: Stripe, texture: THREE.Texture, noise: THREE.Tex
       'void main() {',
       '  vec4 center = viewMatrix * vec4(position, 1.0);',
       '  vStripeColor = ribbonColor; vStripeUv = ribbonUv;',
-      softParticleVertex, '  gl_Position = projectionMatrix * center;',
+      '// @garageFogView', softParticleVertex, '  gl_Position = projectionMatrix * center;',
       '#include <logdepthbuf_vertex>', '}',
     ].join('\n'),
     fragmentShader: [
@@ -236,7 +239,7 @@ export function makeMaterial(p: Stripe, texture: THREE.Texture, noise: THREE.Tex
       '  uv += vec2((texture2D(uNoise, uv).r * 2.0 - 1.0) * uNoiseScale);',
       '#endif',
       '  gl_FragColor = texture2D(uSprite, uv) * vStripeColor;',
-      softParticleOutput(p.blend), '}',
+      '// @garageFogColor gl_FragColor', softParticleOutput(p.blend), '}',
     ].join('\n'),
     ...particleBlendState(p.blend), side: THREE.DoubleSide, transparent: true, depthWrite: false, depthFunc: THREE.LessDepth,
   })

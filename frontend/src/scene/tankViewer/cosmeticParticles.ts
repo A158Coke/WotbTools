@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { bindGarageParticleFog, type GarageParticleFog } from './garageParticleFog.js'
 import { buildAmbientParticles } from '../playback/ambientParticles.js'
 import { applyMapEffects } from '../playback/mapEffectClock.js'
 import { nestedRateCounts } from '../playback/ambientParticleSchema.js'
@@ -69,16 +70,20 @@ export async function setupParticleEffects(
   const partial = layers.some(layer => layer.partial)
   if (!active.length && !partial) return null
   const cycle = model.userData.wotbAttachmentParticleLoop
-  const motion = particleMotion(active.flatMap(effect => effect.materials),
+  const materials = active.flatMap(effect => effect.materials)
+  const fog = mapParticles ? undefined : bindGarageParticleFog(materials)
+  const motion = particleMotion(materials,
     typeof cycle === 'number' && Number.isFinite(cycle) && cycle > 0 ? cycle : null)
   return {
     roots: active.map(effect => effect.group),
-    partial,
+    partial: partial || !!fog?.partial,
+    requiresFogProfile: !!fog,
     update(now: number, samplePose?: (elapsed: number) => void) {
       const loopStart = motion.update(now)
       for (const stripe of stripes) stripe.advance(samplePose, loopStart)
     },
-    prepare(camera: THREE.Camera) {
+    prepare(camera: THREE.Camera, profile?: GarageParticleFog) {
+      fog?.apply(profile)
       for (const stripe of stripes) stripe.prepare(camera)
     },
     restart() {
