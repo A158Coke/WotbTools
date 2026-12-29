@@ -3,23 +3,60 @@ import { hash } from '../../src/scene/playback/attachmentParticleBirths.ts'
 import { comparePixels } from './particle-submission.js'
 import { rateAt } from './particle-birth-audit.js'
 
-function reference(row, kmh) {
+// Every nonnegative binary64 input is an integer multiple of 2^-1074.
+// Read the stored significand directly, independently of the runtime's
+// remainder accumulator. These values have already passed package checks.
+const unit = 1n << 1074n
+function units(value) {
+  const bits = new BigUint64Array(new Float64Array([value]).buffer)[0] & ((1n << 63n) - 1n)
+  const exponent = bits >> 52n
+  if (!exponent) return bits
+  const leading = 1n << 52n
+  return (leading + (bits & (leading - 1n))) << (exponent - 1n)
+}
+
+function constantTimes(row, speed) {
+  const [start, end] = row.birthWindow
+  const keys = row.speedModifier.keys.map(([x, y]) => [units(x) * 50n, units(y)])
+  const v = units(Math.abs(speed))
+  const right = keys.findIndex(([x]) => x > v)
+  const rate = units(row.countSegments.keys[0][1])
+  let numerator = rate, denominator = 60n * unit
+  if (right > 0) {
+    const [x, y] = keys[right - 1], [next, gain] = keys[right]
+    numerator *= (next - x) * y + (v - x) * (gain - y)
+    denominator *= (next - x) * unit
+  }
+  if (numerator === 0n) return []
+  // Solve the first eligible tick of birth n directly. Keep the original
+  // component grid and compare seconds so a neighboring endpoint stays out.
+  let skipped = Math.floor(start * 60)
+  if (skipped / 60 > start) skipped--
+  if ((skipped + 1) / 60 <= start) skipped++
+  const times = []
+  const maxBirths = BigInt(Math.ceil(end * 60))
+  for (let n = 1n; n <= maxBirths; n++) {
+    const tick = (n * denominator + numerator - 1n) / numerator
+    const time = (skipped + Number(tick)) / 60
+    if (time > end) break
+    times.push(time)
+  }
+  return times
+}
+
+export function referenceSpeedBirths(row, kmh) {
+  if (!row.countVariation && row.countSegments.keys.length === 1) return constantTimes(row, kmh)
   const [start, end] = row.birthWindow
   const gain = rateAt(row.speedModifier, Math.abs(kmh) / 50)
   const times = []
-  let balance = 0, skipped = 0
+  let balance = 0
   for (let tick = 1; tick / 60 <= end; tick++) {
     const t = tick / 60
-    if (t <= start) { skipped++; continue }
+    if (t <= start) continue
     const rate = rateAt(row.countSegments, t) + rateAt(row.countVariationSegments, t) * hash(tick - 1)
-    let count
-    if (!row.countVariation && row.countSegments.keys.length === 1) {
-      count = Math.floor((tick - skipped) * rate * gain / 60) - times.length
-    } else {
-      balance += gain * rate
-      count = Math.trunc(balance / 60)
-      balance -= 60 * count
-    }
+    balance += gain * rate
+    const count = Math.trunc(balance / 60)
+    balance -= 60 * count
     for (let i = 0; i < count; i++) times.push(t)
   }
   return times
@@ -59,7 +96,7 @@ export async function verifySpeedPreview(sample, model, view, renderer, camera, 
     let index = 0, checks = 0, births = 0, slots = 0
     const pixels = []
     for (const row of rows) {
-      const times = reference(row, kmh)
+      const times = referenceSpeedBirths(row, kmh)
       births += times.length
       const layers = []
       for (const flag of [1, 2, 4, 8]) {

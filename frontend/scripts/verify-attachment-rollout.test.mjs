@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { referenceSpeedBirths } from './browser-fixtures/attachment-speed.js'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -471,4 +472,26 @@ it('checks garage anchor, effect ownership, coverage diagnostics and old static 
   await expect(verifyGarages(candidate)).rejects.toThrow()
   change({ anchor: { ...anchor, scale: [1, 2, 3] } })
   await expect(verifyGarages(candidate)).rejects.toThrow()
+})
+
+it.each([43, 49])('checks the exact closing tick with an independent %i/s speed reference', rate => {
+  const last = rate / 64
+  const row = {
+    countVariation: 0, birthWindow: [0, .25],
+    speedModifier: { keys: [[0, 0, 1 / last, 1 / last], [last, 1, 0, 0]], hold: [0, 0] },
+    countSegments: { keys: [[0, rate, 0, 0]], hold: [0] },
+    countVariationSegments: { keys: [[0, 0, 0, 0]], hold: [0] },
+  }
+  const previous = x => {
+    const value = new Float64Array([x])
+    new BigUint64Array(value.buffer)[0]--
+    return value[0]
+  }
+  const times = [2, 4, 6, 8, 10, 12, 14, 15].map(i => i / 60)
+  expect(referenceSpeedBirths(row, 25)).toEqual(times)
+  expect(referenceSpeedBirths(row, previous(25))).toEqual(times.slice(0, -1))
+  expect(referenceSpeedBirths({ ...row, birthWindow: [0, previous(.25)] }, 25)).toEqual(times.slice(0, -1))
+  expect(referenceSpeedBirths(row, 0)).toEqual([])
+  expect(referenceSpeedBirths({ ...row, birthWindow: [1 / 60, 16 / 60] }, -25))
+    .toEqual([3, 5, 7, 9, 11, 13, 15, 16].map(i => i / 60))
 })
