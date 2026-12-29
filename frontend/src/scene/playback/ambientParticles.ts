@@ -11,7 +11,9 @@ import { disposeTexture } from '../materialDispose.js'
 import { pointAttributes, type PointGravity } from './attachmentPointGravity.js'
 import { bindPointClock, pointSlots } from './attachmentPointClock.js'
 import { rateSlots } from './attachmentFlowRate.js'
-import { particleTextureLoader } from './particleTextures.js'
+import { particleTextureLoader, disposeBuiltGroup, disposeParticleMaterial } from './particleTextures.js'
+import { bindDetachedClock, detachedBirths } from './attachmentBurstClock.js'
+import { placeDetachedBirths, type DetachedBurst } from './attachmentBurstGeometry.js'
 import { matchesMapVariant } from '../variantFilter.js'
 import type { AlphaSegments } from './attachmentAlphaCurve.js'
 import type { ParsedGltf } from '../sceneryAssembly.js'
@@ -33,6 +35,7 @@ export interface AmbientParticles {
   environmentFog?: true
   texture: number
   pointGravity?: PointGravity
+  detachedBurst?: DetachedBurst
   flow?: { texture: number; speed: number; strength: number }
   noise?: { texture: number; scale: number; scroll: Pair; erosion: AlphaSegments }
   shape: Shape
@@ -156,6 +159,7 @@ export function particleInstanceCount(p: AmbientParticles, limit = MAX_EMITTER_I
   if (p.layerLoop) return mapParticleLoopBirths(p.birthWindow!, p.layerLoop, p.count, p.countVariation, limit, hash)?.length ?? limit + 1
   if (explicitBirths(p)) return mapBurstBirths(p, limit)?.length ?? limit + 1
   if (p.spawnWindow) return Math.floor(p.count * (p.spawnWindow[1] - p.spawnWindow[0]))
+  if (p.detachedBurst) return detachedBirths(p, limit)?.length ?? 0
   if (p.pointGravity) return pointSlots(p)
   if (p.flow || p.noise) return rateSlots(p)
   if (p.birthWindow || !p.countVariation) return Math.max(1, Math.ceil(p.count * (p.life + p.lifeVariation)))
@@ -179,6 +183,8 @@ export function buildParticleGeometry(p: AmbientParticles, initial?: Float32Arra
   const planned = p.parentBurst ? planBurst(p, MAX_EMITTER_INSTANCES) : null
   const childBirths = p.nestedSource ? makeNestedBirths(p, mapBurstBirths, MAX_EMITTER_INSTANCES) : null
   const socketSteps: number[] | undefined = p.socketStepPoses && []
+  const detached = p.detachedBurst && detachedBirths(p, MAX_EMITTER_INSTANCES)
+  if (detached) initial = Float32Array.from(detached, b => b.tick / 60)
   const burstBirths = p.layerLoop
     ? mapParticleLoopBirths(p.birthWindow!, p.layerLoop, p.count, p.countVariation, MAX_EMITTER_INSTANCES, hash)
     : initial ?? (explicitBirths(p) && !p.nestedSource && !p.parentBurst ? mapBurstBirths(p, MAX_EMITTER_INSTANCES, socketSteps) : null)
@@ -327,6 +333,7 @@ export function buildParticleGeometry(p: AmbientParticles, initial?: Float32Arra
   if (windPercent) geometry.setAttribute('aWindPercent', new THREE.InstancedBufferAttribute(windPercent, 1))
   if (tint) geometry.setAttribute('aBirthTint', new THREE.InstancedBufferAttribute(tint, 4))
   geometry.instanceCount = instances
+  if (detached) placeDetachedBirths(p, geometry, detached)
   if (nested) geometry.setAttribute('aNestedParent', new THREE.InstancedBufferAttribute(nested.childPath, 3))
   const point = p.pointGravity && pointAttributes(geometry, p.pointGravity, !!p.randomSpinDirection)
   function refill(first: number, stride = 1) {
@@ -353,6 +360,7 @@ export interface AmbientParticleBuildOptions {
   /** Map scene GLBs: steady rows repeat authored force windows per effect cycle. */
   mapParticles?: boolean
   speedHistory?: SpeedHistory
+  allowDetached?: boolean
 }
 
 function mapForceCycle(entry: AmbientParticles, mapParticles: boolean): number | undefined {
@@ -360,27 +368,6 @@ function mapForceCycle(entry: AmbientParticles, mapParticles: boolean): number |
   const steady = mapParticles && !explicitBirths(entry) && !entry.layerLoop
     && !!(entry.frequencyWinds?.length || entry.constantForces?.length || entry.simpleForce)
   return steady ? entry.duration : undefined
-}
-
-function disposeParticleMaterial(material: THREE.ShaderMaterial, released: Set<object>) {
-  for (const key of ['uFrameRects', 'uWindNoise', 'uNestedPaths', 'uSocketForces'] as const) {
-    const tex = material.uniforms[key]?.value
-    if (tex instanceof THREE.Texture) disposeTexture(tex, released)
-  }
-  material.dispose()
-}
-
-function disposeBuiltGroup(group: THREE.Group, materials: THREE.ShaderMaterial[]) {
-  const geometries = new Set<THREE.BufferGeometry>()
-  for (const child of group.children) {
-    const mesh = child as THREE.Mesh
-    if (mesh.geometry) geometries.add(mesh.geometry)
-  }
-  const released = new Set<object>()
-  for (const material of materials) disposeParticleMaterial(material, released)
-  for (const geometry of geometries) geometry.dispose()
-  group.clear()
-  materials.length = 0
 }
 
 export async function buildAmbientParticles(
@@ -396,14 +383,21 @@ export async function buildAmbientParticles(
   }
   const speeds = speedWindows(options.mapParticles ? undefined : gltf.scene.userData.wotbSpeedRates, options.speedHistory)
   entries.push(...speeds.keys())
+  const { wotbDetachedRates: detached, gunEffectEnd, wotbAttachmentRelayPeriod,
+    wotbAttachmentParticleLoop, wotbAttachmentHideAt } = gltf.scene.userData
+  const boundary = entries.length
+  if (options.allowDetached !== false && !options.mapParticles && detached?.schema === 1
+      && [gunEffectEnd, wotbAttachmentRelayPeriod, wotbAttachmentParticleLoop, wotbAttachmentHideAt].every(v => v === undefined)
+      && Array.isArray(detached.layers) && detached.layers.length <= 16) entries.push(...detached.layers)
   const group = new THREE.Group()
   group.name = 'AmbientParticles'
   const materials: THREE.ShaderMaterial[] = []
   const parser = gltf.parser
   if (!parser || !entries.length || options.stale?.()) return { group, materials }
   const candidates: { entry: AmbientParticles; orientations: number[]; window?: ReturnType<typeof fixedBirthWindow> }[] = []
-  for (const entry of entries) {
+  for (const [i, entry] of entries.entries()) {
     if (!matchesMapVariant(entry, activeVariant) || !particlesEntry(entry)) continue
+    if ((i >= boundary) !== (entry.detachedBurst !== undefined)) continue
     if (entry.pointGravity && (options.mapParticles || gltf.scene.userData.gunEffectEnd !== undefined)) continue
     const orientations = [1, 2, 4, 8].filter(bit => (entry.orientation ?? 1) & bit)
     const maxPerEmitter = Math.min(MAX_EMITTER_INSTANCES, Math.floor(MAX_SCENE_INSTANCES / orientations.length))
@@ -460,6 +454,7 @@ export async function buildAmbientParticles(
         }, texture, particleCycle(entry, instances), nestedPaths, auxiliary)
         bindEffectCues(material, entry)
         if (entry.pointGravity) bindPointClock(entry, geometry, material, built.refill)
+        if (entry.detachedBurst) bindDetachedClock(entry, material)
         if (sample) bindParticleWindow(material, sample)
         if (speedPhase) {
           material.userData.speedRate = true

@@ -1,4 +1,5 @@
-import { linearParticleSampler } from './particleTextures.js'
+import { burstAgeGlsl, burstClockGlsl, burstForceGlsl } from './attachmentBurstGeometry.js'
+import { linearParticleSampler, frameTexture, socketForceTexture } from './particleTextures.js'
 import { pointUniforms, pointVertex } from './attachmentPointGravity.js'
 import { usesRateClock, bindRateClock, rateAge, flowGravity, rateMapVaryings } from './attachmentFlowRate.js'
 import { forceStep, amplitudeCurve, gravityCurve } from './ambientParticleForces.js'
@@ -100,6 +101,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
       uniform vec4 uLodDistances;
       uniform vec4 uLodMask;
       ${rateMapVaryings}
+      ${p.detachedBurst ? burstClockGlsl : ''}
       varying vec2 vCornerUv;
       varying float vOpacity;
       varying float vOverLife;
@@ -121,7 +123,9 @@ function regularVertex(p: AmbientParticles) {
   return /* glsl */ `void main() {
         vec4 center = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
         float elapsed = max(uTime - uOffset, 0.0) + uPrewarm;
-        #if RATE_CLOCK
+        #if DETACHED_BURST
+          ${burstAgeGlsl}
+        #elif RATE_CLOCK
           if (uRateClock.x < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
           ${rateAge}
         #else
@@ -148,7 +152,7 @@ function regularVertex(p: AmbientParticles) {
           int lod = dist < uLodDistances.x ? 0 : dist < uLodDistances.y ? 1 : dist < uLodDistances.z ? 2 : 3;
           vOpacity *= uLodMask[lod];
         #endif
-        #if !RATE_CLOCK
+        #if !RATE_CLOCK && !DETACHED_BURST
         // The CPU clock already checked both the active window and the slot.
         if (uTime < uOffset || (uStopAt >= 0.0 && uTime >= uStopAt) || (uRepeatCount > 0.0 && elapsed >= uDuration * uRepeatCount)
             || (uAuthoredBirths > 0.5 && (effectTime < aState.x || effectTime - age > uBirthEnd))) vOpacity = 0.0;
@@ -163,7 +167,9 @@ function regularVertex(p: AmbientParticles) {
         #if FORCE_COUNT > 0 || SIMPLE_FORCE || PARTICLE_GRAVITY || FREQUENCY_WINDS > 0 || OVER_LIFE_FORCE
           vec3 worldSpeed = mat3(modelMatrix) * aMotion.xyz * aMotion.w;
           vec3 worldDisplacement = vec3(0.0);
-          #if RATE_FLOW
+          #if DETACHED_BURST
+            ${burstForceGlsl}
+          #elif RATE_FLOW
             ${flowGravity}
           #elif !RATE_NOISE
           const float stepTime = 1.0 / 60.0;
@@ -322,35 +328,10 @@ function curveUniform(keys: Pair[]) {
   return filled
 }
 
-function socketForceTexture(values: number[][]) {
-  const data = new Float32Array(values.length * 4)
-  values.forEach((value, i) => data.set(value, i * 4))
-  const texture = new THREE.DataTexture(data, values.length, 1, THREE.RGBAFormat, THREE.FloatType)
-  texture.needsUpdate = true
-  return texture
-}
-
-function frameTexture(frames: AmbientParticles['frames']) {
-  const rowLength = frames.length * 4
-  const data = new Float32Array(rowLength * 2)
-  frames.forEach((frame, i) => {
-    data.set(frame.slice(0, 4), i * 4)
-    data.set(frame.slice(4, 8), rowLength + i * 4)
-  })
-  const texture = new THREE.DataTexture(data, frames.length, 2, THREE.RGBAFormat, THREE.FloatType)
-  texture.minFilter = THREE.NearestFilter
-  texture.magFilter = THREE.NearestFilter
-  texture.wrapS = THREE.ClampToEdgeWrapping
-  texture.wrapT = THREE.ClampToEdgeWrapping
-  texture.colorSpace = THREE.NoColorSpace
-  texture.needsUpdate = true
-  return texture
-}
-
 export function makeParticleMaterial(
   p: AmbientParticles, texture: THREE.Texture, cycle: number, nested?: NestedPaths, auxiliary?: THREE.Texture | null,
 ) {
-  if (p.pointGravity && !linearParticleSampler(texture, THREE.ClampToEdgeWrapping)) throw new Error('Invalid particle atlas')
+  if ((p.pointGravity || p.detachedBurst) && !linearParticleSampler(texture, THREE.ClampToEdgeWrapping)) throw new Error('Invalid particle atlas')
   if ((p.flow || p.noise) && (!auxiliary || !linearParticleSampler(texture, THREE.ClampToEdgeWrapping)
       || !linearParticleSampler(auxiliary, THREE.RepeatWrapping))) {
     throw new Error('Missing or incompatible particle ' + (p.flow ? 'flow' : 'noise') + ' texture')
@@ -388,6 +369,7 @@ export function makeParticleMaterial(
       SIMPLE_FORCE: p.simpleForce ? 1 : 0, SOCKET_FORCE: p.socketForces ? 1 : 0,
       RATE_FRESNEL: p.fresnel ? 1 : 0,
       RATE_CLOCK: usesRateClock(p) ? 1 : 0,
+      DETACHED_BURST: p.detachedBurst ? 1 : 0,
       RATE_FLOW: p.flow ? 1 : 0, RATE_NOISE: p.noise ? 1 : 0,
       FORCE_STEPS: forceStepsBucket,
       STRETCH_VELOCITY: p.stretchVelocity ? 1 : 0,

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { verifyDetachedBurst } from './browser-fixtures/attachment-detached-burst.js'
 import { verifyPointGravity } from './shader-check-point-gravity.js'
 import { buildParticleGeometry } from '../src/scene/playback/ambientParticles.js'
 import { applyMapEffects } from '../src/scene/playback/mapEffectClock.js'
@@ -204,6 +205,7 @@ export async function verifyRateFlow(renderer) {
   try {
     renderer.setRenderTarget(target)
     samples += await verifyPointGravity(renderer)
+    samples += await verifyDetachedBurst(renderer)
     samples += verifyNoise(renderer, target, camera, surface)
     for (const [blend, strength] of [['alpha', 1.5], ['additive', .6]]) {
       const flow = { texture: 1, speed: 1.25, strength }

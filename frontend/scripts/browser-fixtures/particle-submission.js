@@ -78,14 +78,15 @@ export function measureParticleLayers(model, map) {
     }
   }
   function collect(node) {
-    const { ambientParticles, wotbNestedRates, ambientSprites, ambientMeshParticles } = node.userData
+    const { ambientParticles, wotbNestedRates, wotbDetachedRates, ambientSprites, ambientMeshParticles } = node.userData
     const groups = (map?.root ?? node).children
     collectMeshLayers(groups, ambientSprites, ambientMeshParticles)
-    if (!ambientParticles && wotbNestedRates === undefined) return
+    if (!ambientParticles && wotbNestedRates === undefined && wotbDetachedRates === undefined) return
     const nested = nestedRateCounts(wotbNestedRates)
     counts.expected += nested.expected
     counts.invalid += nested.invalid
     const orientations = rateOrientations(ambientParticles, matches)
+    counts.expected += wotbDetachedRates?.layers?.length ?? 0
     counts.expected += orientations.length
     for (const group of groups) {
       if (group.name !== 'AmbientParticles') continue
