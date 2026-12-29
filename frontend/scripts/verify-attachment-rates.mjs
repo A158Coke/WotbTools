@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { GLB_BUFFER } from '@gltf-transform/core'
-import { attachmentPartial } from '../src/scene/tankViewer/appearance.ts'
+import { sceneNodes } from './verify-scene-assets.mjs'
+import { validMotionClock } from '../src/scene/motionClock.ts'
+import { attachmentPartial, previewAnimations } from '../src/scene/tankViewer/appearance.ts'
 
 // Check the declared archive independently of the renderer. A missing
 // observer can leave a malformed row undrawn, so a browser pass alone
@@ -87,7 +89,7 @@ function verifySpeedRegistrations(references, extras, textures) {
 }
 
 // Load the same schema as the renderer from this checkout, never from a candidate.
-let particleSchema, meshSchema
+let particleSchema, meshSchema, sparseSchema
 async function validator(file) {
   const { runnerImport } = await import('vite')
   const root = fileURLToPath(new URL('../', import.meta.url))
@@ -118,18 +120,80 @@ function rejectMisplacedBursts(extras, scene) {
       && extras.wotbPreviewSupport?.particles?.requires_detached_burst_inputs === undefined,
     'Detached rates require an attachment scene')
   }
-  assert(!extras.ambientMeshParticles?.some(row => row?.detached !== undefined),
+  assert(!extras.ambientMeshParticles?.some(row => row?.detached !== undefined || row?.sparse !== undefined),
     'Internal detached mesh binding in an ordinary layer')
   const ordinary = [extras.ambientParticles, extras.ambientMeshParticles, extras.ambientSprites,
     extras.wotbSpeedRates?.layers, extras.wotbNestedRates?.layers]
   for (const rows of ordinary) {
-    assert(!rows?.some(row => row?.detachedBurst !== undefined), 'Detached burst outside its envelope')
+    assert(!rows?.some(row => row?.detachedBurst !== undefined || (row?.mesh !== undefined && row.countVariation !== undefined)),
+      'Mesh or burst outside its envelope')
   }
 }
 
+// The GLB may carry several previews with identical animation names. Bind
+// the actual drawn skin and the selected clip by node and track identity.
+function checkSparseClock(json, scene, nodes, joint, uid) {
+  const skins = new Set()
+  for (const id of nodes) {
+    const node = json.nodes[id]
+    if (json.meshes?.[node.mesh] && json.skins?.[node.skin]?.joints.includes(joint)) skins.add(node.skin)
+  }
+  assert(skins.size === 1 && json.skins.filter(skin => skin.joints.includes(joint)).length === 1,
+    'Missing or shared sparse mesh skin')
+  const [index] = skins
+  const skin = json.skins[index]
+  const names = skin.extras?.wotbJointUids
+  assert(Array.isArray(names) && names[skin.joints.indexOf(joint)] === uid && names.filter(name => name === uid).length === 1,
+    'Wrong sparse mesh joint UID')
+  const clips = previewAnimations(json.animations ?? [], scene.extras?.wotbPreviewAnimations, json.scenes.length > 1)
+  const owners = clips?.filter(clip => clip.channels.some(c => c.target.node === joint))
+  assert(owners?.length === 1, 'Missing or shared sparse mesh clip')
+  const [clip] = owners
+  const proof = clip.extras?.wotbMotionBinding
+  assert(proof?.schema === 2 && proof.owners === 1 && proof.unboundOwners === 0
+    && proof.skins.length === 1 && proof.skins[0] === index
+    && proof.tracks.some(track => track.uid === uid && track.targets.includes(joint))
+    && validMotionClock(clip.extras.wotbMotionClock), 'Invalid sparse mesh motion binding')
+  const cues = scene.extras?.wotbAttachmentMotion?.[clip.name]
+  assert(Array.isArray(cues) && cues.length && cues.every((cue, i) =>
+    Number.isFinite(cue.at) && (i ? cue.at > cues[i - 1].at : cue.at === 0)
+    && cue.repeats === 1 && Object.keys(cue).length === 2), 'Invalid sparse mesh cues')
+}
+
+function sparseOwners(json, pending) {
+  const byScene = new Map()
+  if (!pending.size) return byScene
+  const claimed = new Set()
+  for (const scene of json.scenes) {
+    const nodes = sceneNodes(json, scene)
+    for (const id of nodes) {
+      if (!pending.has(id)) continue
+      assert(!claimed.has(id), 'Sparse mesh joint shared across scenes')
+      claimed.add(id)
+      const plan = json.nodes[id].extras.wotbSparseMeshes
+      assert(plan?.schema === 1 && typeof plan.jointUid === 'string' && plan.jointUid
+        && Array.isArray(plan.layers) && plan.layers.length > 0 && plan.layers.length <= 16, 'Invalid sparse mesh envelope')
+      checkSparseClock(json, scene, nodes, id, plan.jointUid)
+      if (!byScene.has(scene)) byScene.set(scene, [])
+      byScene.get(scene).push(...plan.layers)
+    }
+  }
+  assert.equal(claimed.size, pending.size, 'Unreachable sparse mesh joint')
+  return byScene
+}
+
 export function verifyRateOwners(json, attachment) {
+  const sparse = new Set()
   rejectMisplacedBursts(json.extras, false)
-  for (const node of json.nodes ?? []) {
+  assert(json.extras?.wotbSparseMeshes === undefined
+    && json.extras?.wotbPreviewSupport?.particles?.requires_sparse_mesh_inputs === undefined, 'Unexpected root sparse mesh')
+  for (const [id, node] of (json.nodes ?? []).entries()) {
+    if (node.extras?.wotbSparseMeshes !== undefined) {
+      assert(attachment, 'Sparse meshes require an attachment')
+      sparse.add(id)
+    }
+    assert(node.extras?.wotbPreviewSupport?.particles?.requires_sparse_mesh_inputs === undefined,
+      'Sparse diagnostics require a scene owner')
     rejectMisplacedBursts(node.extras, false)
     if (attachment) {
       assert(node.extras?.wotbSpeedRates === undefined, 'Speed layers require a scene owner')
@@ -137,7 +201,12 @@ export function verifyRateOwners(json, attachment) {
         'Point gravity requires a scene owner')
     }
   }
-  for (const scene of json.scenes) rejectMisplacedBursts(scene.extras, attachment)
+  for (const scene of json.scenes) {
+    assert(scene.extras?.wotbSparseMeshes === undefined, 'Sparse meshes require a joint')
+    if (!attachment) assert.equal(scene.extras?.wotbPreviewSupport?.particles?.requires_sparse_mesh_inputs, undefined)
+    rejectMisplacedBursts(scene.extras, attachment)
+  }
+  return sparseOwners(json, sparse)
 }
 
 function detachedLayers(references, extras, envelope, diagnostic, label) {
@@ -150,6 +219,12 @@ function detachedLayers(references, extras, envelope, diagnostic, label) {
   assert(envelope?.schema === 1 && Array.isArray(envelope.layers) && envelope.layers.length > 0
     && envelope.layers.length <= 16 && envelope.layers.length === required && support.partial === true,
   'Invalid ' + label + ' count or diagnostics')
+  checkMeshMounts(references, extras, label)
+  return envelope.layers
+}
+
+function checkMeshMounts(references, extras, label) {
+  const support = extras.wotbPreviewSupport
   assert(extras.gunEffectEnd === undefined && extras.wotbAttachmentRelayPeriod === undefined
     && extras.wotbAttachmentParticleLoop === undefined && extras.wotbAttachmentHideAt === undefined,
   'Conflicting ' + label + ' clock')
@@ -157,7 +232,6 @@ function detachedLayers(references, extras, envelope, diagnostic, label) {
   for (const { part, state } of references) {
     assert(state !== undefined && part.states[state].partial === true, 'Missing ' + label + ' state flag')
   }
-  return envelope.layers
 }
 
 function referenced(array, index, label) {
@@ -176,14 +250,14 @@ function checkMeshAccessor(json, bytes, index, width, vertices) {
     && Number.isSafeInteger(count) && count > 0
     && (width === 1 ? type === 'SCALAR' && count % 3 === 0
       : type === 'VEC' + width && componentType === 5126 && (vertices === undefined || vertices === count)),
-  'Invalid detached mesh accessor')
+  'Invalid particle mesh accessor')
   const start = view.byteOffset ?? 0, stride = view.byteStride ?? width * size
   assert(view.buffer === 0 && [start, view.byteLength, stride, byteOffset].every(Number.isSafeInteger)
     && start >= 0 && start + view.byteLength <= bytes.byteLength && byteOffset >= 0
     && stride >= width * size && stride % size === 0 && (start + byteOffset) % size === 0
     && (width !== 1 || stride === size)
     && byteOffset + (count - 1) * stride + width * size <= view.byteLength,
-  'Truncated detached mesh accessor')
+  'Truncated particle mesh accessor')
   const data = new DataView(bytes.buffer, bytes.byteOffset + start, view.byteLength)
   for (let i = 0, offset = byteOffset; i < count; i++, offset += stride) {
     if (width === 1) {
@@ -196,22 +270,23 @@ function checkMeshAccessor(json, bytes, index, width, vertices) {
   return count
 }
 
-function checkDetachedResources(row, json, bytes) {
-  const maps = [row.texture, row.mask.texture, row.vertexAnimation.texture]
-  for (const index of maps) {
-    const texture = referenced(json.textures, index, 'detached mesh texture')
-    const sampler = referenced(json.samplers, texture.sampler, 'detached mesh sampler')
-    assert(sampler.wrapS === 10497 && sampler.wrapT === 10497 && sampler.magFilter === 9729 && sampler.minFilter === 9729,
-      'Invalid detached mesh sampler')
-    const image = referenced(json.images, texture.source, 'detached mesh image')
-    const view = referenced(json.bufferViews, image.bufferView, 'detached mesh image buffer')
+function checkMeshResources(row, json, bytes, sparse) {
+  const maps = [[row.texture, 10497], [row.mask.texture, sparse ? 33071 : 10497]]
+  if (!sparse) maps.push([row.vertexAnimation.texture, 10497])
+  for (const [index, wrap] of maps) {
+    const texture = referenced(json.textures, index, 'particle mesh texture')
+    const sampler = referenced(json.samplers, texture.sampler, 'particle mesh sampler')
+    assert(sampler.wrapS === wrap && sampler.wrapT === wrap && sampler.magFilter === 9729 && sampler.minFilter === 9729,
+      'Invalid particle mesh sampler')
+    const image = referenced(json.images, texture.source, 'particle mesh image')
+    const view = referenced(json.bufferViews, image.bufferView, 'particle mesh image buffer')
     const start = view.byteOffset ?? 0
     assert(view.buffer === 0 && Number.isSafeInteger(start) && start >= 0 && Number.isSafeInteger(view.byteLength)
-      && view.byteLength > 0 && start + view.byteLength <= bytes.byteLength, 'Truncated detached mesh image')
+      && view.byteLength > 0 && start + view.byteLength <= bytes.byteLength, 'Truncated particle mesh image')
   }
-  const { primitives } = referenced(json.meshes, row.mesh, 'detached mesh')
+  const { primitives } = referenced(json.meshes, row.mesh, 'particle mesh')
   assert(Array.isArray(primitives) && primitives.length === 1 && (primitives[0].mode === undefined || primitives[0].mode === 4),
-    'Expected one detached triangle mesh')
+    'Expected one particle triangle mesh')
   const { attributes, indices } = primitives[0]
   assert.deepEqual(Object.keys(attributes).sort(), ['NORMAL', 'POSITION', 'TEXCOORD_0'], 'Unexpected mesh channels')
   const vertices = checkMeshAccessor(json, bytes, attributes.POSITION, 3)
@@ -222,7 +297,7 @@ function checkDetachedResources(row, json, bytes) {
 
 // A deterministic preview cannot certify the original direction table,
 // allocation order or moving host. Every mount must report those gaps.
-export async function verifyRateRegistrations(references, extras, json, resources) {
+export async function verifyRateRegistrations(references, extras, json, resources, sparse = []) {
   verifySpeedRegistrations(references, extras, json.textures)
   const points = (extras?.ambientParticles ?? []).filter(row => row?.pointGravity !== undefined)
   const support = extras?.wotbPreviewSupport
@@ -240,9 +315,19 @@ export async function verifyRateRegistrations(references, extras, json, resource
     const { validDetachedMesh } = await (meshSchema ??= validator('../src/scene/tankViewer/detachedMeshSchema.ts'))
     for (const row of meshes) {
       assert(validDetachedMesh(row), 'Unsupported detached mesh layer')
-      checkDetachedResources(row, json, resources[GLB_BUFFER])
+      checkMeshResources(row, json, resources[GLB_BUFFER], false)
     }
   }
+  const sparseCount = support?.particles?.requires_sparse_mesh_inputs
+  if (sparse.length) {
+    assert(support?.partial === true && sparseCount === sparse.length, 'Missing sparse mesh evidence gap')
+    checkMeshMounts(references, extras, 'sparse mesh')
+    const { validSparseMesh } = await (sparseSchema ??= validator('../src/scene/tankViewer/sparseMesh.ts'))
+    for (const row of sparse) {
+      assert(validSparseMesh(row), 'Unsupported sparse mesh layer')
+      checkMeshResources(row, json, resources[GLB_BUFFER], true)
+    }
+  } else assert.equal(sparseCount, undefined, 'Missing sparse mesh envelope')
   if (!points.length && !bursts.length) return
   const { particlesEntry: valid } = await (particleSchema ??= validator('../src/scene/playback/ambientParticleSchema.ts'))
   for (const row of points) {

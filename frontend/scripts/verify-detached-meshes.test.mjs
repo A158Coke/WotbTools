@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { expect, it } from 'vitest'
 import { disposeObject3D } from '../src/scene/materialDispose.ts'
 import { measureParticleLayers } from './browser-fixtures/particle-submission.js'
+import { verifySceneBindings } from './verify-scene-assets.mjs'
 import { verifyRateOwners, verifyRateRegistrations } from './verify-attachment-rates.mjs'
 
 function meshRow() {
@@ -129,5 +130,104 @@ it('separates detached slots from ordinary mesh timelines even when the total co
     expect(() => measureParticleLayers(root)).toThrow(/槽位/)
   } finally {
     disposeObject3D(root)
+  }
+})
+
+function sparseFixture() {
+  const f = fixture()
+  const { json, extras, support } = f
+  delete extras.wotbDetachedMeshes
+  support.particles = { requires_sparse_mesh_inputs: 1 }
+  const rect = [0, 0, 1, 1]
+  const row = {
+    name: 'dots', mesh: 0, texture: 0, frames: [rect], rect, mask: { texture: 1, frames: [rect], scale: [1, 1] },
+    matrix: new THREE.Matrix4().toArray(), orientation: 8, ignoreWorldScale: true, blend: 'additive',
+    doubleSided: false, backSide: false, color: [1, 1, 1], alphaSegments: { keys: [[0, 1, 0, 0]], hold: [0] },
+    uvScale: [1, 1], uvSpeed: [.55, 0], size: [1, 1, 1], duration: 10000, life: 1.7,
+    offset: 0, prewarm: 0, count: 0, countVariation: .5, clearOnRestart: true,
+  }
+  const plan = { schema: 1, jointUid: 'marker', layers: [row] }
+  json.samplers.push({ ...json.samplers[0], wrapS: 33071, wrapT: 33071 })
+  json.textures[1].sampler = 1
+  json.nodes = [{ children: [1, 2] }, { mesh: 0, skin: 0 }, { extras: { wotbSparseMeshes: plan } }]
+  json.skins = [{ skeleton: 2, joints: [2], extras: { wotbJointUids: ['marker'] } }]
+  json.accessors.push({ componentType: 5126, type: 'SCALAR', count: 3, max: [1] })
+  json.animations = [{
+    name: 'idle', channels: [{ target: { node: 2, path: 'translation' }, sampler: 0 }],
+    samplers: [{ input: 4, output: 0 }],
+    extras: {
+      wotbMotionClock: { duration: 1, playbackRate: .65, rewindOnFinish: false },
+      wotbMotionBinding: { schema: 2, owners: 1, unboundOwners: 0, skins: [0],
+        tracks: [{ uid: 'marker', paths: ['translation'], targets: [2] }] },
+    },
+  }]
+  extras.wotbPreviewAnimations = [0]
+  extras.wotbAttachmentMotion = { idle: [{ at: 0, repeats: 1 }, { at: 3, repeats: 1 }] }
+  return { ...f, row, plan, async run() {
+    verifySceneBindings(json, [0])
+    const sparse = verifyRateOwners(json, true)
+    await verifyRateRegistrations(f.registrations, extras, json, { [GLB_BUFFER]: f.bytes }, sparse.get(json.scenes[0]))
+  } }
+}
+
+it('binds sparse meshes to the exact joint, active clip, ordered cues and declared partial mounts', async () => {
+  const normal = sparseFixture()
+  await normal.run()
+  expect(() => verifyRateOwners(normal.json, false)).toThrow()
+  const once = sparseFixture()
+  Object.assign(once.row, { offset: .5, repeatCount: 1 })
+  await once.run()
+  for (const change of [
+    x => { x.plan.jointUid = 'other' }, x => { x.plan.schema = 2 }, x => { x.plan.layers = [] },
+    x => { x.plan.layers = Array(17).fill(x.row); x.support.particles.requires_sparse_mesh_inputs = 17 },
+    x => { x.json.nodes[0].extras = { wotbSparseMeshes: x.plan } },
+    x => { x.json.nodes.push({ extras: { wotbSparseMeshes: x.plan } }) },
+    x => { x.extras.wotbSparseMeshes = x.plan }, x => { x.extras.ambientMeshParticles = [x.row] },
+    x => { x.extras.ambientMeshParticles = [{ sparse: x.row }] }, x => { x.extras.ambientParticles = [x.row] },
+    x => { delete x.json.animations[0].extras.wotbMotionBinding },
+    x => { delete x.json.animations[0].extras.wotbMotionClock },
+    x => { x.json.skins.push(structuredClone(x.json.skins[0])) },
+    x => { x.json.nodes[1].skin = 1 }, x => { x.json.skins[0].extras.wotbJointUids[0] = 'moved' },
+    x => { x.extras.wotbAttachmentMotion.idle[0].at = 1 }, x => { x.extras.wotbAttachmentMotion.idle[1].at = 0 },
+    x => { x.extras.wotbAttachmentMotion.idle[0].repeats = -1 }, x => { delete x.extras.wotbAttachmentMotion },
+    x => { x.support.partial = false }, x => { x.support.particles.requires_sparse_mesh_inputs++ },
+    x => { x.registrations[1].part.source = 'other' }, x => { delete x.registrations[1].part.states.damaged.partial },
+    x => { x.json.samplers[0].wrapS = 33071 }, x => { x.json.samplers[1].wrapT = 10497 },
+    x => { x.row.matrix[0] = -1 }, x => { x.row.countVariation = .25 }, x => { x.row.life = 2.1 },
+    x => { x.row.offset = .5 }, x => { x.row.repeatCount = 1 }, x => { x.row.ignoreWorldScale = false },
+  ]) {
+    const candidate = sparseFixture()
+    change(candidate)
+    await expect(candidate.run()).rejects.toThrow()
+  }
+})
+
+it('accounts for each sparse slot under a hidden parent without adding it to old timeline probes', () => {
+  const parent = new THREE.Group(), bone = new THREE.Bone(), group = new THREE.Group()
+  parent.add(bone)
+  bone.userData.wotbSparseMeshes = sparseFixture().plan
+  bone.add(group)
+  group.name = 'AttachmentMeshParticles'
+  const material = new THREE.ShaderMaterial({ defines: { MESH_TIMELINE: 1, MESH_SPARSE: 1 } })
+  const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material)
+  group.add(mesh)
+  try {
+    parent.visible = false
+    const hidden = measureParticleLayers(parent)
+    expect(hidden.meshes).toEqual({ expected: 1, built: 1, hidden: 1, submitted: 0 })
+    parent.visible = true
+    const live = measureParticleLayers(parent)
+    mesh.onAfterRender(null, { overrideMaterial: null })
+    expect(live.meshes).toEqual({ expected: 1, built: 1, hidden: 0, submitted: 1 })
+    expect(live.timelines).toHaveLength(0)
+    material.defines.MESH_TIMELINE = 0
+    expect(() => measureParticleLayers(parent)).toThrow(/时间轴/)
+    material.defines.MESH_TIMELINE = 1
+    material.defines.MESH_SPARSE = 0
+    expect(() => measureParticleLayers(parent)).toThrow(/槽位/)
+    material.defines.MESH_DETACHED_BURST = 1
+    expect(() => measureParticleLayers(parent)).toThrow(/槽位/)
+  } finally {
+    disposeObject3D(parent)
   }
 })

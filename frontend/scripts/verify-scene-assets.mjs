@@ -61,7 +61,7 @@ export function openMapExamples(folder, [source, ...ids]) {
   return { previous: inventory(root, rows.values()), version: { client }, samples }
 }
 
-function sceneNodes(doc, scene) {
+export function sceneNodes(doc, scene) {
   const nodes = new Set()
   const pending = [...(scene.nodes ?? [])]
   while (pending.length) {

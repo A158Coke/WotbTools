@@ -1,6 +1,7 @@
 import { attachmentMeshParticleVertex, attachmentMeshParticleFragment } from './attachmentMeshParticleShaders.js'
 import * as THREE from 'three'
 import { bindEffectCues, validEffectCues, type EffectCues } from '../playback/mapEffectClock.js'
+import { sparseMeshRows, sparseSamplers, bindSparseMesh, type SparseMesh } from './sparseMesh.js'
 import { detachedMeshRows } from './detachedMeshAdapter.js'
 import { detachedMeshGeometry } from './detachedMeshSchema.js'
 import { linearParticleSampler } from '../playback/particleTextures.js'
@@ -28,6 +29,7 @@ type VertexAnimation = {
   randomFrameOnStart: boolean
 }
 export type MeshParticle = {
+  sparse?: SparseMesh
   detached?: DetachedMeshMotion
   name: string
   mesh: number
@@ -114,7 +116,7 @@ function validMotion(p: MeshParticle) {
 
 function isMeshParticle(value: unknown): value is MeshParticle {
   if (!value || typeof value !== 'object') return false
-  if ('detachedBurst' in value || 'detached' in value) return false
+  if ('detachedBurst' in value || 'detached' in value || 'sparse' in value) return false
   const p = value as MeshParticle
   return typeof p.name === 'string'
     && [p.mesh, p.texture, p.alphaSteps].every(n => Number.isSafeInteger(n) && n >= 0)
@@ -199,8 +201,9 @@ export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture
       MESH_NO_SCALE: p.ignoreWorldScale ? 1 : 0,
       MESH_WORLD_FACING: p.worldFacing ? 1 : 0,
       SOFT_PARTICLES: p.softDepthSlope === undefined ? 0 : 1,
-      MESH_MOTION: p.motion || p.detached ? 1 : 0,
-      MESH_TIMELINE: p.motion?.schema === 2 || p.detached ? 1 : 0,
+      MESH_MOTION: p.motion || p.detached || p.sparse ? 1 : 0,
+      MESH_TIMELINE: p.motion?.schema === 2 || p.detached || p.sparse ? 1 : 0,
+      MESH_SPARSE: p.sparse ? 1 : 0,
       MESH_DETACHED_BURST: p.detached ? 1 : 0,
       MESH_EROSION: erosion ? 1 : 0,
       MESH_FIXED_BASIS: p.fixedBasis ? 1 : 0,
@@ -388,7 +391,7 @@ function collectMaterials(material: THREE.Material | THREE.Material[] | null | u
 export async function buildAttachmentMeshParticles(
   { scene, parser }: { scene: THREE.Object3D; parser?: GLTF['parser'] },
   accept: (raw: unknown) => boolean = () => true,
-  options: { stale?: () => boolean; onProgress?: () => void; allowDetached?: boolean } = {},
+  options: { stale?: () => boolean; onProgress?: () => void; allowDetached?: boolean; allowSparse?: boolean } = {},
 ) {
   const group = new THREE.Group()
   group.name = 'AttachmentMeshParticles'
@@ -396,6 +399,7 @@ export async function buildAttachmentMeshParticles(
   if (!parser || options.stale?.()) return { group, materials }
   const ordinary: unknown = scene.userData.ambientMeshParticles
   const rows = Array.isArray(ordinary) ? ordinary.filter(accept).filter(isMeshParticle) : []
+  rows.push(...sparseMeshRows(scene, options.allowSparse === true).filter(accept))
   rows.push(...detachedMeshRows(scene, options.allowDetached === true).filter(accept))
   const unusedMaterials = new Set<THREE.Material>()
   const mountedGeometries = new Set<THREE.BufferGeometry>()
@@ -430,6 +434,7 @@ export async function buildAttachmentMeshParticles(
     if (options.stale?.() || !(source instanceof THREE.Mesh) || !source.geometry.hasAttribute('uv') || !texture
       || (maskTexture !== undefined && !mask) || (flowTexture !== undefined && !flow) || (p.noise && !noise)
       || (p.vertexAnimation && (!vertex || !source.geometry.hasAttribute('normal')))
+      || (p.sparse && (!detachedMeshGeometry(source.geometry) || !sparseSamplers(texture, mask)))
       || (p.detached && (!detachedMeshGeometry(source.geometry)
         || ![texture, mask, vertex].every(t => t && linearParticleSampler(t, THREE.RepeatWrapping))))
       || (p.vertexColors && source.geometry.getAttribute('color')?.itemSize !== 4)) {
@@ -450,6 +455,9 @@ export async function buildAttachmentMeshParticles(
       if (p.detached && births) {
         mesh.frustumCulled = false
         bindDetachedMeshMotion(p.detached, births, slot, material)
+      } else if (p.sparse) {
+        mesh.frustumCulled = false
+        bindSparseMesh(p.sparse, material)
       } else bindMeshMotion(mesh, p)
       if (p.sortOrigin) mesh.userData.attachmentParticleSortOrigin = new THREE.Vector3().fromArray(p.sortOrigin)
       return mesh

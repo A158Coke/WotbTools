@@ -120,10 +120,10 @@ async function inspectPackage(files, readFile) {
       const doc = await io.binaryToJSON(bytes)
       const { json } = doc
       const result = verifySceneBindings(json, references.keys())
-      verifyRateOwners(json, true)
+      const sparse = verifyRateOwners(json, true)
       for (const [scene, { part, state, references: registrations }] of references) {
         const selected = json.scenes[scene ?? json.scene ?? 0]
-        await verifyRateRegistrations(registrations, selected.extras, json, doc.resources)
+        await verifyRateRegistrations(registrations, selected.extras, json, doc.resources, sparse.get(selected))
         recordSupport(verified, selected.extras?.wotbPreviewSupport, part, state, file, scene ?? json.scene ?? 0)
         for (const action of verifyIgnoredActions(selected.extras?.wotbPreviewSupport, readFile)) {
           verified.ignoredActions ??= []
