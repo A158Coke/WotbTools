@@ -154,6 +154,87 @@ describe('armor appearance picker', () => {
     }
   })
 
+  it('only replays an explicitly selected preview speed for an active, supported state', async () => {
+    const part = (speedPreview: unknown, hangarOnly = false) => ({
+      file: 'prop.glb', hangarOnly, states: {
+        garage: { scene: 0 }, battle: { scene: 1, speedPreview }, kill: { scene: 2, speedPreview },
+        destroyed: { scene: 3 },
+      },
+    })
+    const item = (key: string, ...parts: ReturnType<typeof part>[]) => ({
+      key, names: {}, placements: { 1: { parts }, 2: { parts } },
+    })
+    const indexes: Record<string, unknown> = {
+      '/camouflage/index.json': { schema: 1, profile: 'runtime', items: [] },
+      '/attachments/index.json': { schema: 1, items: [
+        item('active', part(undefined), part(true)), item('alternate', part(true)),
+        item('legacy', part(undefined)), item('invalid', part('true')), item('inactive', part(true, true)),
+      ] },
+      '/garage/index.json': { schema: 1, scenes: [{ id: 'room', names: {}, file: 'room.glb' }] },
+      '/camouflage/icons.json': {},
+    }
+    const fetchJson = vi.spyOn(assetProvider, 'json').mockImplementation(async <T,>(url: string) => indexes[url] as T)
+    const apply = vi.fn().mockResolvedValue({})
+    const i18n = createI18n({ legacy: false, locale: 'en', missingWarn: false, fallbackWarn: false,
+      messages: { en: { armor: { appearance_preview_speed_unset: 'Not specified' },
+        agentTanks: { units: { KILOMETER_PER_HOUR: 'km/h' } } } } })
+    const wrapper = shallowMount(ArmorAppearanceControls, {
+      props: { tankId: 1, ready: true, apply }, global: { plugins: [i18n] },
+    })
+    const choose = async (key: string, kind = 'attachment') => {
+      await wrapper.get(`[data-testid="armor-appearance-${kind}"]`).trigger('click')
+      wrapper.getComponent(ArmorAppearanceDialog).vm.$emit('select', key)
+      await flushPromises()
+    }
+    const state = '[data-testid="armor-attachment-preview-state"]'
+    const speed = '[data-testid="armor-attachment-preview-speed"]'
+    const last = () => apply.mock.calls.at(-1)![0]
+    try {
+      await flushPromises()
+      expect(wrapper.find(speed).exists()).toBe(false)
+      await choose('active')
+      expect(last()).not.toHaveProperty('attachmentSpeedKmh')
+      expect(wrapper.get(speed).findAll('option').map(option => option.text()))
+        .toEqual(['Not specified', '0 km/h', '10 km/h', '25 km/h', '50 km/h'])
+      await wrapper.get(speed).setValue('0')
+      expect(last()).toMatchObject({ attachmentSpeedKmh: 0, attachmentReplay: 1, paintReplay: 0 })
+      await wrapper.get(speed).setValue('25')
+      expect(last()).toMatchObject({ attachmentSpeedKmh: 25, attachmentReplay: 2 })
+      await wrapper.get(state).setValue('kill')
+      expect(last()).toMatchObject({ attachmentSpeedKmh: 25, attachmentState: 'kill' })
+      await wrapper.get(speed).setValue('')
+      expect(last()).not.toHaveProperty('attachmentSpeedKmh')
+      expect(last().attachmentReplay).toBe(3)
+      await wrapper.get(speed).setValue('10')
+      await wrapper.get(state).setValue('destroyed')
+      expect(wrapper.find(speed).exists()).toBe(false)
+      expect(last()).not.toHaveProperty('attachmentSpeedKmh')
+      await wrapper.get(state).setValue('battle')
+      expect(last()).not.toHaveProperty('attachmentSpeedKmh')
+      await wrapper.get(speed).setValue('50')
+      await choose('alternate')
+      expect(last()).not.toHaveProperty('attachmentSpeedKmh')
+      await wrapper.get(speed).setValue('10')
+      await choose('room', 'garage')
+      expect(last()).toMatchObject({ attachmentState: 'garage' })
+      expect(last()).not.toHaveProperty('attachmentSpeedKmh')
+      await choose('stock', 'garage')
+      expect(last()).not.toHaveProperty('attachmentSpeedKmh')
+      await wrapper.get(speed).setValue('25')
+      await wrapper.setProps({ tankId: 2 })
+      await choose('active')
+      expect(last()).not.toHaveProperty('attachmentSpeedKmh')
+      for (const key of ['legacy', 'inactive', 'invalid']) {
+        await choose(key)
+        expect(wrapper.find(speed).exists()).toBe(false)
+        expect(last()).not.toHaveProperty('attachmentSpeedKmh')
+      }
+    } finally {
+      wrapper.unmount()
+      fetchJson.mockRestore()
+    }
+  })
+
   it('pages image cards, searches the full list, and keeps the selected state', async () => {
     const options = Array.from({ length: 80 }, (_, i) => ({
       value: 'paint-' + i,

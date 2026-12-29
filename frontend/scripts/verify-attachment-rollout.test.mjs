@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { referenceSpeedBirths } from './browser-fixtures/attachment-speed.js'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -100,6 +101,65 @@ function fixture(states, { legacyStatic, legacyPartial, partPartial, placementPa
     writePreview({ schema: 1, items })
   } }
 }
+
+function speedFixture() {
+  const doc = sceneDoc()
+  doc.textures = [{ source: 0 }]
+  const extras = doc.scenes[0].extras
+  const row = { shape: 'rect', blend: 'additive', clearOnRestart: true, texture: 0, orientation: 15, offset: 0,
+    count: 11, countVariation: 9, life: .05, lifeVariation: .15, speed: 0, speedVariation: 0,
+    birthWindow: [7.263, 1000], duration: 1000, position: [0, 0, 0], rectSize: [.2, .1, .75],
+    radius: 0, innerRadius: 0, range: 0, angleBase: 0, angleVariation: 0, color: [1, 1, 1],
+    size: [1, 1], sizeVariation: [.5, .5], rotation: 0, rotationVariation: 0, spin: 0, alpha: 1,
+    alphaOverLife: [[0, 1]], sizeOverLife: [[0, 1]], frames: [[0, 0, 1, 1, 0, 0, 1, 1]],
+    speedModifier: { keys: [[0, 0, 4 / 3, 4 / 3], [.75, 1, 0, 0]], hold: [0, 0] },
+    countSegments: { keys: [[0, 11, 0, 0]], hold: [0] },
+    countVariationSegments: { keys: [[0, 9, 0, 0]], hold: [0] } }
+  extras.wotbSpeedRates = { schema: 1, layers: [row] }
+  extras.wotbPreviewSupport = { schema: 1, source: 'example.sc2', partial: true, actionPartial: false,
+    unboundChannels: 0, particles: { requires_vehicle_speed: 1 } }
+  const states = { battle: { scene: 0, speedPreview: true, partial: true }, shoot: { scene: 1 } }
+  return { doc, row, states, extras, proof: extras.wotbPreviewSupport }
+}
+
+it('matches every speed declaration to the GLB, including nonrepresentative mounts', async () => {
+  const { doc, states } = speedFixture()
+  const { run, writePreview } = fixture(states, { doc })
+  await expect(run()).resolves.toMatchObject({ candidate: { scenes: 2, support: { partial: 1 } } })
+  const part = { slot: 'slot', file: 'parts/next.glb', source: 'example.sc2', matrix: Array(16).fill(0), anchor: null, states }
+  for (const speedPreview of [undefined, null, false, 1]) {
+    const other = { ...part, slot: 'sibling', states: { ...states, battle: { ...states.battle, speedPreview } } }
+    writePreview({ schema: 1, items: [{ key: 'prop', placements: { 1: { parts: [part, other] } } }] })
+    await expect(run()).rejects.toThrow('Mismatched speed preview registration')
+  }
+})
+
+it('rejects unproven speed clocks, masks, diagnostics and flags', async () => {
+  for (const corrupt of [
+    ({ extras }) => { delete extras.wotbSpeedRates },
+    ({ extras }) => { extras.wotbSpeedRates.schema = 2 },
+    ({ extras, proof, row }) => { extras.wotbSpeedRates.layers = Array(17).fill(row); proof.particles.requires_vehicle_speed = 17 },
+    ({ extras }) => { delete extras.wotbPreviewSupport },
+    ({ proof }) => { proof.particles.requires_vehicle_speed = 2 },
+    ({ proof }) => { proof.partial = false },
+    ({ states }) => { states.shoot.speedPreview = true },
+    ({ states }) => { states.shoot.speedPreview = false },
+    ({ doc }) => { doc.nodes[0].extras = { wotbSpeedRates: { schema: 1, layers: [] } } },
+    ({ row }) => { row.frames = [] },
+    ({ row }) => { row.size[1] = -1 },
+    ({ row }) => { row.orientation = 16 },
+    ({ row }) => { row.texture = 7 },
+    ({ row }) => { row.birthWindow = [5, 4] },
+    ({ row }) => { row.repeatCount = 1 },
+    ({ row }) => { row.speedModifier.keys[0][2]++ },
+    ({ row }) => { row.countVariationSegments.keys[0][1]++ },
+    ({ row }) => { row.countSegments.keys.push([1, 2, 0, 0]); row.countSegments.hold.push(0) },
+  ]) {
+    const sample = speedFixture()
+    corrupt(sample)
+    await expect(fixture(sample.states, sample).run()).rejects.toThrow()
+  }
+})
 
 it('checks the rollback manifest and every scene of a consolidated replacement', async () => {
   const { run, candidate, root } = fixture({ battle: { scene: 0 }, shoot: { scene: 1 } })
@@ -412,4 +472,94 @@ it('checks garage anchor, effect ownership, coverage diagnostics and old static 
   await expect(verifyGarages(candidate)).rejects.toThrow()
   change({ anchor: { ...anchor, scale: [1, 2, 3] } })
   await expect(verifyGarages(candidate)).rejects.toThrow()
+})
+
+const previous = x => {
+  const value = new Float64Array([x])
+  new BigUint64Array(value.buffer)[0]--
+  return value[0]
+}
+
+it.each([43, 49])('checks the exact closing tick with an independent %i/s speed reference', rate => {
+  const last = rate / 64
+  const row = {
+    countVariation: 0, birthWindow: [0, .25],
+    speedModifier: { keys: [[0, 0, 1 / last, 1 / last], [last, 1, 0, 0]], hold: [0, 0] },
+    countSegments: { keys: [[0, rate, 0, 0]], hold: [0] },
+    countVariationSegments: { keys: [[0, 0, 0, 0]], hold: [0] },
+  }
+  const times = [2, 4, 6, 8, 10, 12, 14, 15].map(i => i / 60)
+  expect(referenceSpeedBirths(row, 25)).toEqual(times)
+  expect(referenceSpeedBirths(row, previous(25))).toEqual(times.slice(0, -1))
+  expect(referenceSpeedBirths({ ...row, birthWindow: [0, previous(.25)] }, 25)).toEqual(times.slice(0, -1))
+  expect(referenceSpeedBirths(row, 0)).toEqual([])
+  expect(referenceSpeedBirths({ ...row, birthWindow: [1 / 60, 16 / 60] }, -25))
+    .toEqual([3, 5, 7, 9, 11, 13, 15, 16].map(i => i / 60))
+})
+
+function referenceRow(keys, cutoff = .5, hold = keys.map(() => 0)) {
+  return {
+    countVariation: 0, birthWindow: [0, .25],
+    countSegments: { keys, hold },
+    speedModifier: { keys: [[0, 0, 1 / cutoff, 1 / cutoff], [cutoff, 1, 0, 0]], hold: [0, 0] },
+    countVariationSegments: { keys: [[0, 0, 0, 0]], hold: [0] },
+  }
+}
+
+it.each([
+  [10, 25, .75, [7, 12, 15]],
+  [12, 27, .5, [5, 8, 11, 13, 15]],
+  [43, 43, 43 / 64, [2, 4, 6, 8, 10, 12, 14, 15]],
+  [49, 49, 49 / 64, [2, 4, 6, 8, 10, 12, 14, 15]],
+])('checks the independent multikey reference from %i to %i', (from, to, cutoff, ticks) => {
+  const line = last => {
+    const slope = (last - from) / .25
+    return referenceRow([[0, from, slope, slope], [.25, last, 0, 0]], cutoff)
+  }
+  const times = ticks.map(i => i / 60)
+  expect(referenceSpeedBirths(line(to), 25)).toEqual(times)
+  expect(referenceSpeedBirths(line(to), -25)).toEqual(times)
+  expect(referenceSpeedBirths(line(to), previous(25))).toEqual(times.slice(0, -1))
+  expect(referenceSpeedBirths(line(previous(to)), 25)).toEqual(times.slice(0, -1))
+})
+
+it('compares held keys with the exact tick and honors the last key at equality', () => {
+  // The binary64 value .1 is just after 6/60. The final key at .25 is exactly 15/60.
+  const row = referenceRow([[0, 60, 0, 0], [.1, 0, 0, 0], [.25, 60, 0, 0]], .5, [1, 1, 0])
+  expect(referenceSpeedBirths(row, 25)).toEqual([1, 2, 3, 4, 5, 6, 15].map(i => i / 60))
+})
+
+it('integrates cubic rates with signed controls and truncates negative credit toward zero', () => {
+  const smooth = referenceRow([[0, 12, 0, 0], [.25, 27, 0, 0]])
+  expect(referenceSpeedBirths(smooth, 25)).toEqual([5, 8, 11, 13, 15].map(i => i / 60))
+  // Controls -60, -60 give -180*i*(15-i)/225. After 15 ticks the credit is -448 mod 60.
+  const dip = referenceRow([[0, 0, -720, 720], [.25, 0, 0, 0], [.26, 40, 0, 0]], .5, [0, 1, 0])
+  expect(referenceSpeedBirths({ ...dip, birthWindow: [0, .4] }, 25))
+    .toEqual([18, 19, 21, 22, 24].map(i => i / 60))
+})
+
+it('keeps every bit of the variation draw and does not round a lower input up to a birth', () => {
+  // The first draw is 2328593439/2^32. Only the first of the two ticks has a variation.
+  const base = 30 - 15 * 2328593439 / 2 ** 33
+  const row = { ...referenceRow([[0, base, 0, 0]]), birthWindow: [0, 2 / 60], countVariation: 15 }
+  const withDraw = width => ({ ...row, countVariationSegments: {
+    keys: [[0, width, 0, 0], [1 / 32, 0, 0, 0]], hold: [1, 0],
+  } })
+  expect(referenceSpeedBirths(withDraw(15), 25)).toEqual([2 / 60])
+  expect(referenceSpeedBirths(withDraw(previous(15)), 25)).toEqual([])
+})
+
+it('keeps the original draw index when variation starts after a deterministic segment', () => {
+  const row = {
+    ...referenceRow([[0, 10, 60, 60], [.25, 25, 0, 0]], .75),
+    birthWindow: [0, .5], countVariation: 15,
+    countVariationSegments: { keys: [[0, 0, 0, 0], [.26, 15, 0, 0]], hold: [1, 0] },
+  }
+  expect(referenceSpeedBirths(row, 25)).toEqual([7, 12, 15, 18, 22, 24, 27, 30].map(i => i / 60))
+})
+
+it('keeps the carry across successive linear spans and a rounded secant', () => {
+  const row = referenceRow([[0, 6, 4 / 3, 4 / 3], [.75, 7, 12, 12], [1, 10, 0, 0]])
+  expect(referenceSpeedBirths({ ...row, birthWindow: [0, 1] }, 25))
+    .toEqual([10, 20, 29, 38, 46, 54, 60].map(i => i / 60))
 })

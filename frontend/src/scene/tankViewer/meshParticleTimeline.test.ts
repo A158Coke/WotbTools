@@ -17,6 +17,75 @@ const basic = (): MeshTimeline => ({
 })
 const row = { start: .1, end: .4, duration: 20, life: .45 }
 
+describe('signed mesh erosion', () => {
+  const erosion: AlphaSegments = {
+    keys: [[0, 1.3315789699554443, .07639364898204803, 0], [1, -1.7000000476837158, 0, 0]], hold: [0, 0],
+  }
+  const motion: MeshTimeline = { ...basic(), erosion, erosionAcceleration: 4, birthTick: 15, randomFrame: true }
+  const entry = {
+    ...row, name: 'front', mesh: 1, texture: 2, matrix: new THREE.Matrix4().toArray(), rect: [0, 0, 1, 1],
+    color: [1, 1, 1], blend: 'alpha', alphaRamp: [[0, .25, 0, 0]], alphaSteps: 0,
+    single: true, rate: 1, offset: 0, playOnce: true, ignoreWorldScale: true, backSide: false,
+    life: .0625, start: 0, end: .55, duration: 3, fps: 64, loopFrames: true,
+    frames: Array.from({ length: 7 }, (_, i) => [i / 7, 0, 1 / 7, 1]), motion,
+  }
+
+  it('accepts only complete, finite signed envelopes at normalized ages', () => {
+    expect(validMeshTimeline(motion, entry)).toBe(true)
+    for (const change of [
+      { erosion: undefined }, { erosionAcceleration: undefined }, { erosionAcceleration: Infinity },
+      { erosionAcceleration: -1 }, { erosionAcceleration: null }, { erosion: null },
+      { erosion: { keys: [[0, NaN, 0, 0]], hold: [0] } },
+      { erosion: { keys: [[1.1, 1, 0, 0]], hold: [0] } }, { erosion: { ...erosion, hold: [1] } },
+    ]) expect(validMeshTimeline({ ...motion, ...change } as MeshTimeline, entry)).toBe(false)
+  })
+
+  it('packs after interpolation, rejects competing paths and repeats camera reads exactly', async () => {
+    const scene = new THREE.Scene()
+    const plain = { ...entry, motion: basic() }
+    scene.userData.ambientMeshParticles = [
+      entry, { ...entry, uvScale: [1, 1], motion: { ...motion, birthTick: 30 } }, plain,
+      ...[{ motion: 'broken' }, { motion: 1 }, { motion: true }, { motion: null },
+        { vertexColors: true }, { blendFrames: true }, { blend: 'additive' }, { environmentFog: true },
+        { mask: { texture: 1, frames: [[0, 0, 1, 1]] } }, { fresnel: [.5, 1] }, { uvScale: [1, 2] }, { uvScale: [1, 1, 1] },
+        { motion: { facing: null, step: 1, keys: [Array(9).fill(0), Array(9).fill(0)], erosion } },
+      ].map(change => ({ ...entry, ...change })),
+    ]
+    const dependency = async (kind: string) => kind === 'mesh' ? new THREE.Mesh(new THREE.PlaneGeometry()) : new THREE.Texture()
+    const { group, materials } = await buildAttachmentMeshParticles({ scene, parser: { getDependency: dependency } as never })
+    try {
+      expect(materials).toHaveLength(3)
+      expect(materials[2].defines.MESH_EROSION).toBe(0)
+      expect(materials[2].uniforms.uMeshErosion).toBeUndefined()
+      function sample(index: number, time: number) {
+        const mat = materials[index], mesh = group.children[index] as THREE.Mesh
+        const u = mat.uniforms
+        u.uTime.value = time
+        mesh.onBeforeRender({} as THREE.WebGLRenderer, scene, new THREE.Camera(), mesh.geometry, mat, group)
+        return { alpha: u.uMeshErosion.value.x, acceleration: u.uMeshErosion.value.y,
+          frame: u.uMeshTimeline.value.z, age: u.uMeshTimeline.value.x, green: u.uColor.value.y }
+      }
+      // 1/4 of the lifetime. Evaluating the signed Hermite polynomial
+      // before clamping gives a different result than clamping its keys.
+      const alpha = 1.3315789699554443 * .84375 - 1.7000000476837158 * .15625 + .07639364898204803 * .140625
+      const expected = Math.floor(alpha * 255) / 255
+      for (const [i, at] of [[0, .25], [1, .5]]) {
+        expect(materials[i].defines.MESH_EROSION).toBe(1)
+        expect(sample(i, at - .001)).toMatchObject({ age: -1, alpha: 0 })
+        expect(sample(i, at)).toMatchObject({ age: 0, alpha: 1, acceleration: 4, green: 0 })
+        const quarter = sample(i, at + 1 / 64)
+        expect(quarter).toMatchObject({ alpha: expected, acceleration: 4, green: 63 / 255 })
+        expect(sample(i, at + 2 / 64)).toMatchObject({ alpha: 0, green: 127 / 255 })
+        expect(sample(i, at + 4 / 64)).toMatchObject({ age: -1, alpha: 0 })
+        expect(sample(i, at + 1 / 64)).toEqual(quarter)
+        expect(sample(i, at + 1 / 64)).toEqual(quarter)
+      }
+    } finally {
+      disposeObject3D(group)
+    }
+  })
+})
+
 function reference(motion: MeshTimeline & { loop: Required<NonNullable<MeshTimeline['loop']>> }) {
   const { gap, gapSpread, activeSpread } = motion.loop
   const { lifeSpread } = motion

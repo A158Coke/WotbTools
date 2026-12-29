@@ -72,7 +72,7 @@ function curvedBirths(rate: AlphaSegments, variation: AlphaSegments, end: number
 
 type Burst = Pick<AmbientParticles, 'birthWindow' | 'count' | 'countVariation' | 'singleParticle'>
   & Partial<Pick<AmbientParticles, 'singleReplenish' | 'life' | 'parentPath' | 'distanceRate' | 'countSegments'
-    | 'countVariationSegments' | 'orderedWorldForces' | 'socketStepPoses' | 'constantForces'>>
+    | 'countVariationSegments' | 'orderedWorldForces' | 'socketStepPoses'>>
 
 // A constant, detached emitter can be stationary or sampled on a socket.
 // Evaluate the cumulative count once per tick. Summing e.g. 10/60 six
@@ -100,7 +100,7 @@ export function mapBurstBirths(p: Burst, limit: number, birthSteps?: number[]): 
   if (p.orderedWorldForces === 1 && p.socketStepPoses) return fixedWindBirths(p.count, end, limit, birthSteps)
   if (p.countSegments && p.countVariationSegments) {
     const keys = p.countSegments.keys
-    if (p.orderedWorldForces === 1 && !p.constantForces && !p.countVariation && keys.length === 1) {
+    if (p.orderedWorldForces === 1 && !p.countVariation && keys.length === 1) {
       return fixedWindBirths(keys[0][1], end, limit)
     }
     return curvedBirths(p.countSegments, p.countVariationSegments, end, limit)

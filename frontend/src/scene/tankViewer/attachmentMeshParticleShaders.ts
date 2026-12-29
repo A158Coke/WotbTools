@@ -86,6 +86,7 @@ export const attachmentMeshParticleVertex = () => `
         #if SOFT_PARTICLES
           vSoftDistance = -center.z;
         #endif
+        // @garageFogView
         gl_Position = projectionMatrix * center;
         #include <logdepthbuf_vertex>
       }`
@@ -136,6 +137,9 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
       uniform float uOffset;
       uniform float uStopAt;
       uniform vec3 uMeshBirth;
+      #if MESH_EROSION
+        uniform vec2 uMeshErosion;
+      #endif
       #if MESH_TIMELINE
         uniform vec3 uMeshTimeline;
         uniform vec2 uNoiseOffset;
@@ -276,6 +280,13 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
             color *= vMeshVertexColor;
           #endif
         #endif
+        #if MESH_EROSION
+          // mesh-particle-materials-fp.sl:245–249. Only the unmixed,
+          // unmasked path is bound here, so sprite.a is the raw texel.
+          float srcA = sprite.a;
+          float erosion = clamp(1.0 - uMeshErosion.x, 0.0, 1.0);
+          color.a = srcA - (uMeshErosion.y + 1.0 - srcA * uMeshErosion.y) * erosion;
+        #endif
         #if MESH_FRESNEL
           color.a *= vMeshFresnel;
         #endif
@@ -285,6 +296,7 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
           vec4 maskRect = uMaskRects[min(frame, MASK_FRAMES - 1)];
           color *= texture2D(uMask, maskRect.xy + vAtlasUv * maskRect.zw * uMaskUvScale + uUvMotion.zw);
         #endif
+        // @garageFogColor color ${blend}
         #if MESH_PREMULTIPLIED
           // The mesh shader uses ONE, INV_SRC_ALPHA without the sprite shader's fuse step.
           // Composite identical stationary births as a geometric series.

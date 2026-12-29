@@ -4,7 +4,7 @@ import { ChevronDown } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import ArmorAppearanceDialog from './ArmorAppearanceDialog.vue'
 import { assetProvider } from '../../scene/assetProvider.js'
-import { ARMOR_GARAGE_ENABLED, attachmentPreviewStates, camouflageChoices, camouflagePreviewStates, cosmeticPath, selectAppearancePreviewState } from '../../scene/tankViewer/appearance.js'
+import { ARMOR_GARAGE_ENABLED, attachmentInGarage, attachmentPreviewStates, camouflageChoices, camouflagePreviewStates, cosmeticPath, selectAppearancePreviewState } from '../../scene/tankViewer/appearance.js'
 import { animationOf, resolveLooks } from '../../scene/tankViewer/projectedPaint.js'
 import type { Looks } from '../../scene/tankViewer/projectedPaint.js'
 import type {
@@ -29,6 +29,8 @@ const chosenPaintState = ref<AttachmentState>()
 const paintReplay = ref(0)
 const chosenAttachmentState = ref<AttachmentState>()
 const attachmentReplay = ref(0)
+const previewSpeeds = [0, 10, 25, 50]
+const attachmentSpeedKmh = ref<number>()
 const garageKey = ref(stock)
 const appearanceRetry = ref(0)
 const result = ref<AppearanceResult>({})
@@ -204,6 +206,27 @@ const attachmentState = computed({
   get: () => selectAppearancePreviewState(attachmentStates.value, garageKey.value !== stock, chosenAttachmentState.value),
   set: state => { chosenAttachmentState.value = state },
 })
+const hasSpeedPreview = computed(() => {
+  const state = attachmentState.value
+  const placement = selectedAttachment.value?.placements[props.tankId]
+  if (!state || !placement || placement.error) return false
+  const inGarage = attachmentInGarage(state, garageKey.value !== stock)
+  return placement.parts.some(part => (!part.hangarOnly || inGarage) && part.states?.[state]?.speedPreview === true)
+})
+watch([attachmentKey, () => props.tankId, hasSpeedPreview], () => {
+  attachmentSpeedKmh.value = undefined
+}, { flush: 'sync' })
+
+function changeSpeed(event: Event) {
+  if (!props.ready || !hasSpeedPreview.value) return
+  const raw = (event.target as HTMLSelectElement).value
+  const next = previewSpeeds.find(speed => String(speed) === raw)
+  if (next === attachmentSpeedKmh.value) return
+  attachmentSpeedKmh.value = next
+  // This is a controlled input for the entire preview, not a mid-flight change.
+  attachmentReplay.value++
+}
+
 watch([paintKey, paintState, paintReplay, attachmentKey, attachmentState, attachmentReplay, garageKey, appearanceRetry,
   () => props.ready, () => props.tankId], async () => {
   const run = ++generation
@@ -218,6 +241,8 @@ watch([paintKey, paintState, paintReplay, attachmentKey, attachmentState, attach
     attachment: selectedAttachment.value ?? null,
     attachmentState: attachmentState.value,
     attachmentReplay: attachmentReplay.value,
+    ...(hasSpeedPreview.value && attachmentSpeedKmh.value !== undefined
+      ? { attachmentSpeedKmh: attachmentSpeedKmh.value } : {}),
     garage: garages.value.find(item => item.id === garageKey.value) ?? null,
   })
   if (!request) return
@@ -275,6 +300,17 @@ watch([paintKey, paintState, paintReplay, attachmentKey, attachmentState, attach
       <button type="button" class="armor-scene-button" :disabled="!ready" @click="attachmentReplay++">
         {{ t('armor.appearance_preview_replay') }}
       </button>
+    </div>
+    <div v-if="hasSpeedPreview" class="armor-appearance-preview">
+      <label>
+        <span>{{ t('armor.appearance_preview_speed') }}</span>
+        <select :value="attachmentSpeedKmh ?? ''" :disabled="!ready" data-testid="armor-attachment-preview-speed" @change="changeSpeed">
+          <option value="">{{ t('armor.appearance_preview_speed_unset') }}</option>
+          <option v-for="speed in previewSpeeds" :key="speed" :value="speed">
+            {{ speed }} {{ t('agentTanks.units.KILOMETER_PER_HOUR') }}
+          </option>
+        </select>
+      </label>
     </div>
     <span v-if="activeControl" class="armor-appearance-status" role="status">{{ t(activeControl) }}</span>
     <ArmorAppearanceDialog

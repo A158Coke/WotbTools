@@ -2,6 +2,8 @@ import { ClampToEdgeWrapping, Color, DirectionalLight, EquirectangularReflection
   Euler, Matrix4, SRGBColorSpace, Vector2, Vector4 } from 'three'
 import type { Material, Mesh, MeshStandardMaterial, Object3D, Texture } from 'three'
 
+import { garageParticleFog, type GarageParticleFog } from './garageParticleFog.js'
+
 // The garage exporter carries its two UV1 lighting layouts in glTF's AO slot.
 // Unmarked assets keep the normal glTF material pipeline.
 export async function configureGarageLighting(scene: Object3D, loadTexture?: GarageTexture, anisotropy = 1) {
@@ -179,6 +181,7 @@ async function configureGarageTerrain(
 }
 
 type GarageLightRecord<Reference> = {
+  particleFog?: unknown
   version: 1
   direction: [number, number, number]
   color: [number, number, number]
@@ -201,6 +204,7 @@ export function garageExposure(intensity: number): number {
 }
 
 export type GarageLightRig = {
+  particleFog?: GarageParticleFog
   environment: Texture | null
   environmentIntensity: number
   environmentRotation: Euler
@@ -248,6 +252,7 @@ export async function loadGarageLightRig<Reference = number>(
   return {
     environment,
     environmentIntensity: data.environmentIntensity ?? 1,
+    particleFog: garageParticleFog(data.particleFog),
     environmentRotation: new Euler().setFromRotationMatrix(rotation),
     exposure: garageExposure(intensity),
     dispose() {

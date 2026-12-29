@@ -45,6 +45,7 @@ interface AmbientSprite {
   ignoreWorldScale?: boolean
   softDepthSlope?: number
   mapFog?: boolean
+  environmentFog?: true
   startEvent?: "battleStart"
   stopAt?: number
   effectCues?: EffectCues
@@ -213,6 +214,7 @@ function ambientSprite(value: unknown): value is AmbientSprite {
     && (p.ignoreWorldScale === undefined || typeof p.ignoreWorldScale === 'boolean')
     && (p.fuseBlendEdges === undefined || (p.blend === 'fuse-add' && isFuseBlendEdges(p.fuseBlendEdges)))
     && (p.mapFog === undefined || typeof p.mapFog === 'boolean')
+    && (p.environmentFog === undefined || p.environmentFog === true)
     && validEffectCues(p)
     && (p.stopAt === undefined || (p.startEvent === "battleStart" && finite(p.stopAt) && p.stopAt > (p.offset ?? 0)))
     && (p.startEvent === undefined || p.startEvent === "battleStart")
@@ -322,7 +324,7 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
     vertexShader: ambientSpriteVertex(sizeCapacity),
     fragmentShader: ambientSpriteFragment(p.blend, p.noise?.strengthCurve),
     ...particleBlendState(p.blend),
-    userData: { mapFog: p.mapFog, curveBudgetDropped: p.curveBudgetDropped },
+    userData: { mapFog: p.mapFog, environmentFog: p.environmentFog, curveBudgetDropped: p.curveBudgetDropped },
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,

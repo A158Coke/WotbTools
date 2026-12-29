@@ -91,6 +91,7 @@ export const ambientParticleFragment = (blend: ParticleBlend) => `
         #if BIRTH_TINT
           gl_FragColor *= vBirthTint;
         #endif
+        // @garageFogColor gl_FragColor ${blend}
         ${softParticleOutput(blend)}
         // @mapFogColor ${blend}
         ${particleBlendOutput(blend)}

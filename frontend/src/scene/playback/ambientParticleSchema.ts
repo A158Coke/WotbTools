@@ -64,13 +64,13 @@ export function validParentBurst(value: NonNullable<AmbientParticles['parentBurs
 }
 
 function validDistance(p: AmbientParticles) {
+  if (p.environmentFog !== undefined && p.environmentFog !== true) return false
   if (p.distanceRate !== undefined) {
     if (!p.parentPath || !finite(p.distanceRate) || p.distanceRate <= 0 || p.count !== 0 || p.countVariation !== 0
-      || p.birthWindow?.[0] !== 0 || p.birthWindow[1] !== p.duration
-      || (p.environmentFog !== undefined && p.environmentFog !== true)) return false
+      || p.birthWindow?.[0] !== 0 || p.birthWindow[1] !== p.duration) return false
     if (p.turbulenceCurve !== undefined && (!validAlphaSegments(p.turbulenceCurve)
       || p.frequencyWinds?.length !== 1 || !p.frequencyWinds[0]?.turbulence)) return false
-  } else if (p.environmentFog !== undefined || p.turbulenceCurve !== undefined) return false
+  } else if (p.turbulenceCurve !== undefined) return false
   return true
 }
 
@@ -149,7 +149,7 @@ export function nestedRateCounts(data: unknown) {
 
 // Counts on a curved layer bound its control points. They must never
 // silently replace the authored curves as constant emission rates.
-function boundedRate(curve: unknown, limit: number, minValue = 0, minControl = -limit) {
+export function boundedRate(curve: unknown, limit: number, minValue = 0, minControl = -limit) {
   if (!validAlphaSegments(curve)) return false
   return curve.keys.every(([time, value, outgoing, incoming], i, keys) => {
     if (value < minValue || value > limit) return false
@@ -172,6 +172,28 @@ function validRateWindow(p: AmbientParticles) {
     && boundedRate(p.countSegments, p.count) && boundedRate(p.countVariationSegments, p.countVariation)
 }
 
+function validSteadyStretch(p: AmbientParticles) {
+  // Full-window sockets reuse a bounded ring of births. The
+  // effect clock clears it on each restart, without recycling the tail.
+  return pair(p.birthWindow) && p.birthWindow[0] === 0 && p.birthWindow[1] === p.duration
+    && !!p.stretchVelocity && (p.orientation ?? 1) === 1 && !p.constantForces
+    && !p.mapSingleCycle && !p.layerLoop && !p.prewarm && !p.countVariation && !p.speedVariation
+    && p.duration * p.count >= 1 && p.count * (p.life + p.lifeVariation) <= MAX_EMITTER_INSTANCES
+}
+
+function validSocketStretch(p: AmbientParticles) {
+  if (p.socketStretch === undefined) return true
+  // A non-degenerate local direction and integral tick spacing let a live
+  // socket use the existing ring, including its explicit clearing deadline.
+  const [base, factor] = p.stretchVelocity ?? [0, 0]
+  return p.socketStretch === true && p.ignoreWorldScale === true && p.clearOnRestart === true
+    && base > 0 && factor >= 0 && finite(Math.fround(base + factor * p.speed))
+    && finite(Math.fround(p.speed)) && p.startEvent === undefined && p.stopAt === undefined
+    && p.shape === 'rect' && p.speed >= 2 ** -23 && 60 % p.count === 0 && p.offset === 0
+    && !p.velocityOverLife && !p.emitterOffset && !p.spawnWindow && !p.countSegments
+    && validSteadyStretch(p)
+}
+
 function validClear(p: AmbientParticles) {
   if (p.clearOnRestart === undefined) return true
   if (p.clearOnRestart !== true || p.repeatCount !== undefined) return false
@@ -179,7 +201,8 @@ function validClear(p: AmbientParticles) {
   const drag = p.constantForces?.[0]
   if ([p.effectCues, p.forceCycle, p.wind, p.winds, p.frequencyWinds, p.simpleForce, p.particleGravity]
     .some(v => v !== undefined)) return false
-  return !!p.countSegments && !!p.birthWindow
+  if (!p.countSegments) return validSteadyStretch(p)
+  return !!p.birthWindow
     && p.duration <= 1024 && p.constantForces?.length === 1 && drag?.mode === 1 && drag.window[0] === 0
     && p.birthWindow[1] + p.life + p.lifeVariation <= Math.min(p.duration, drag.window[1])
 }
@@ -316,7 +339,7 @@ export function particlesEntry(value: unknown): value is AmbientParticles {
     && (p.stretchVelocity === undefined || pair(p.stretchVelocity))
     && (p.birthWindow === undefined || (pair(p.birthWindow) && p.birthWindow[0] >= 0
       && p.birthWindow[1] > p.birthWindow[0] && p.birthWindow[1] <= p.duration))
-    && validClear(p)
+    && validClear(p) && validSocketStretch(p)
     && (p.spawnWindow === undefined || (pair(p.spawnWindow) && p.spawnWindow[0] >= 0
       && p.spawnWindow[1] > p.spawnWindow[0] && p.spawnWindow[1] <= p.duration
       && (p.socketBirthPoses !== undefined || p.spawnWindow[1] - p.spawnWindow[0] <= p.life + p.lifeVariation)))

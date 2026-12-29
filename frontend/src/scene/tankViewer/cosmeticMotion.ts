@@ -21,7 +21,12 @@ type Binding = { texture: THREE.Texture; scroll: TextureScroll }
 // neighbouring parts never pick up this texture's scrolling offset.
 type Swap = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material>; original: THREE.Material; material: THREE.Material }
 export type Motion = { update(now: number): void; dispose(): void }
-type RestartableMotion = Motion & { partial: boolean; restart(): void; sample(elapsed: number): void }
+type RestartableMotion = Motion & {
+  partial: boolean
+  restart(): void
+  sample(elapsed: number): void
+  observeTurret(now: number): void
+}
 
 const pair = (value: unknown): value is [number, number] =>
   Array.isArray(value) && value.length === 2 && value.every(item => Number.isFinite(item))
@@ -166,8 +171,15 @@ export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.Ani
     for (const apply of samples) apply(now, origin)
     mixer.update(0)
   }
+  function observeTurret(now: number) {
+    // Hidden previews keep their alarm history but cannot start a session.
+    if (!drivers.length || !getTurretDeg || begin === undefined || !Number.isFinite(now)) return
+    const angle = getTurretDeg()
+    for (const driver of drivers) driver.observe(now, begin, angle)
+  }
   return {
     partial,
+    observeTurret,
     sample(elapsed) {
       if (drivers.length && begin !== undefined) sample(begin + elapsed, begin)
       else sample(elapsed)
@@ -179,10 +191,7 @@ export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.Ani
     update(now) {
       if (!Number.isFinite(now)) return
       begin ??= now
-      if (drivers.length && getTurretDeg) {
-        const angle = getTurretDeg()
-        for (const driver of drivers) driver.observe(now, begin, angle)
-      }
+      observeTurret(now)
       sample(now, begin)
     },
     dispose() {

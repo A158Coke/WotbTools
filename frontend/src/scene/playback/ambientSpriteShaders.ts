@@ -310,6 +310,7 @@ export function ambientSpriteVertex(sizeCapacity: number) {
         #endif
         ${softParticleVertex}
         gl_Position = projectionMatrix * center;
+        // @garageFogView
         // @mapFogView center.xyz
         #include <logdepthbuf_vertex>
       }`
@@ -408,6 +409,7 @@ export function ambientSpriteFragment(blend: ParticleBlend, noiseScale?: AlphaSe
         #else
           gl_FragColor = vec4(sprite.rgb * uColor, sprite.a * vOpacity);
         #endif
+        // @garageFogColor gl_FragColor ${blend}
         ${softParticleOutput(blend)}
         // @mapFogColor ${blend}
         ${particleBlendOutput(blend)}

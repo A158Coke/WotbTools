@@ -117,12 +117,32 @@ function turretPoses({ period: p, thresholdDeg: angle }, duration, channels) {
   ].map(([at, turretDeg, frame]) => ({ at, turretDeg, expected: channels.map(sample => sample(frame)) }))
 }
 
-function addTurretPoses(poses, driven, driver, clip, channels, cues, period) {
+function validateTurretScene(extras, clips) {
+  const driver = extras.wotbTurretMotion
+  assert(driver?.schema === 1 && driver.bindings && typeof driver.bindings === 'object'
+    && !Array.isArray(driver.bindings) && Object.keys(driver.bindings).length, 'Invalid turret bindings')
+  for (const key of ['wotbAttachmentRelayPeriod', 'wotbAttachmentOnce', 'wotbAttachmentLoopStart']) {
+    assert(extras[key] === undefined, 'Turret driver conflicts with ' + key)
+  }
+  for (const name of Object.keys(driver.bindings)) {
+    const owners = clips.filter(clip => clip.name === name)
+    assert(name && owners.length === 1, 'Missing or ambiguous turret clip')
+    const [clip] = owners
+    const target = channel => channel.target.node + '/' + channel.target.path
+    const driven = new Set(clip.channels.map(target))
+    assert(driven.size && driven.size === clip.channels.length, 'Duplicate or missing turret target')
+    assert(!clips.some(other => other !== clip && other.channels.some(channel => driven.has(target(channel)))),
+      'Competing turret animation channel')
+  }
+}
+
+function addTurretPoses(poses, driven, driver, clip, channels, cues, period, record) {
   if (!driver || !Object.hasOwn(driver.bindings, clip.name)) return
   const clock = clip.extras.wotbMotionClock
   assert(!period && !cues && clock.playbackRate === 1 && clock.rewindOnFinish === false)
   assert(!driven.has(clip.name), 'Ambiguous turret clip')
   poses.unshift(...turretPoses(driver.bindings[clip.name], clock.duration, channels))
+  record?.(driver.bindings[clip.name], clock.duration, channels)
   driven.add(clip.name)
 }
 
@@ -142,15 +162,15 @@ function sampleExchange(poses, cues, channels, clock) {
   }
 }
 
-export function motionPoseSamples(doc, scene) {
+export function motionPoseSamples(doc, scene, record) {
   const extras = scene.extras
   const schedule = extras?.wotbAttachmentMotion
   const driver = extras?.wotbTurretMotion
-  if (driver !== undefined) assert(driver?.schema === 1 && Object.keys(driver.bindings).length > 0)
   const driven = new Set()
   const poses = []
   const exchange = Object.values(schedule ?? {}).some(returnsToLoop)
   const indices = extras?.wotbPreviewAnimations ?? doc.json.animations?.map((_, i) => i) ?? []
+  if (driver !== undefined) validateTurretScene(extras, indices.map(i => doc.json.animations[i]))
   for (const index of indices) {
     const clip = doc.json.animations[index]
     const cues = schedule?.[clip.name]
@@ -159,7 +179,7 @@ export function motionPoseSamples(doc, scene) {
     const { duration, playbackRate } = clip.extras.wotbMotionClock
     const channels = clip.channels.map(c => channelAt(doc, clip, c))
     const period = extras?.wotbAttachmentRelayPeriod
-    addTurretPoses(poses, driven, driver, clip, channels, cues, period)
+    addTurretPoses(poses, driven, driver, clip, channels, cues, period, record)
     if (period) appendRelayPoses(poses, period, cues[0], clip.extras.wotbMotionClock, channels)
     if (cues) {
       // The presence of a returning idle does not change unrelated timelines.

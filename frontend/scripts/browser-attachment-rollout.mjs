@@ -40,7 +40,7 @@ async function probe(origin, samples, render) {
     }
     assert.deepEqual(page.consoleErrors, [])
     assert.equal(results.length, samples.length)
-    if (render === drawMuzzles) return results
+    if (render !== draw) return results
     function totals(kind, keys = ['expected', 'built', 'hidden', 'submitted']) {
       return Object.fromEntries(keys.map(key => [key, results.reduce((total, row) => total + row[kind][key], 0)]))
     }
@@ -64,6 +64,7 @@ async function probe(origin, samples, render) {
       motionPoses: results.flatMap(row => row.motionPoses ?? []),
       effectCues: results.flatMap(row => row.effectCues ?? []),
       rateBirths: results.flatMap(row => row.rateBirths ?? []),
+      speedPreviews: results.flatMap(row => row.speedPreview ?? []),
       meshBirths: results.flatMap(row => row.meshBirths ?? []),
       spriteBirths: results.flatMap(row => row.spriteBirths ?? []),
       fades: results.flatMap(row => row.fades ?? []),
@@ -88,7 +89,7 @@ export async function renderAttachments(samples, verified) {
   return renderLocal(samples, assets, verified, draw)
 }
 
-async function renderLocal(samples, assets, verified, render) {
+export async function renderLocal(samples, assets, verified, render) {
   const { server, origin } = await startFixtureServer({
     middleware(request, response, next) {
       const path = request.url.split('?')[0]

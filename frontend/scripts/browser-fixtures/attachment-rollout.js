@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { verifySpeedPreview } from './attachment-speed.js'
 import { verifySocketWinds, verifyParticleBranches } from './attachment-particle-branches.js'
 import { verifyEffectCues, verifyRateBirths, verifyTimedBirths } from './particle-birth-audit.js'
 import { makeWindNoiseTexture } from '../../src/scene/particleWindNoise.ts'
@@ -14,19 +15,19 @@ function instance(sample) {
   anchor.name = sample.part?.anchor ?? ''
   tank.add(anchor)
   scene.add(tank, new THREE.HemisphereLight(0xffffff, 0xffffff, 1))
-  const observation = { angle: NaN }
+  const observation = { angle: NaN, hidden: false }
   const host = createAppearanceScene({
     getTurretDeg: () => observation.angle,
     getScene: () => scene, getTank: () => tank, getTankId: () => 1,
-    paintAllowed: () => true, garageAllowed: () => !!sample.garage, disposeDetachedModel: disposeObject3D,
+    paintAllowed: () => !observation.hidden, garageAllowed: () => !!sample.garage, disposeDetachedModel: disposeObject3D,
   })
-  const select = () => sample.garage ? host.select({
+  const select = attachmentSpeedKmh => sample.garage ? host.select({
     tankId: 1, garage: sample.garage, attachment: null, paint: null,
   }) : sample.preset ? host.select({
     tankId: 1, garage: null, attachment: null, paintState: sample.state,
     paint: { key: 'probe', names: {}, kind: [], presets: { 1: { preview: sample.preset } } },
   }) : host.select({
-    tankId: 1, garage: null, paint: null, attachmentState: sample.state,
+    tankId: 1, garage: null, paint: null, attachmentState: sample.state, attachmentSpeedKmh,
     attachmentVariant: sample.part.variantScenes?.indexOf(sample.scene) ?? sample.part.variants?.indexOf(sample.file),
     attachment: { key: 'probe', names: {}, placements: { 1: { parts: sample.assembly ?? [{ ...sample.part, hangarOnly: false }] } } },
   })
@@ -331,29 +332,61 @@ function verifyGarage(renderer, view, camera, model, sample) {
   return { id, checks, moving: moving.length, submitted: drawn.size, changed: first.some((v, i) => v !== later[i]) }
 }
 
-function verifyMotionPoses({ host, observation }, model, poses, label) {
-  if (!poses?.length) return
+function modelJoints(model) {
   const joints = new Map()
   model.traverse(node => {
     if (!node.isBone) return
     const name = node.userData.name
     joints.set(name, joints.has(name) ? null : node)
   })
-  let checks = 0
+  return joints
+}
+
+async function verifyMotionPoses(view, model, sample, label) {
+  const poses = sample.motionPoses
+  if (!poses?.length) return
+  const turretSamples = poses.filter(p => p.turretDeg !== undefined).length * 2
+  const other = sample.preset && turretSamples ? instance(sample) : null
+  try {
+    const masked = other && mountedModel(sample, other.scene, await other.select(), label).model
+    const checks = comparePoses(view, modelJoints(model), poses, label, other, masked)
+    return { label, ...checks, samples: poses.length * 2, turretSamples }
+  } finally {
+    other?.host.dispose()
+  }
+}
+
+function comparePoses({ host, observation }, joints, poses, label, other, masked) {
+  const alternate = masked && modelJoints(masked)
+  let checks = 0, revealChecks = 0
   for (const { at, expected, turretDeg } of [...poses, ...poses.toReversed()]) {
     observation.angle = turretDeg ?? NaN
     host.show(at)
+    // Hide the second instance across the zero-angle alarms, then check
+    // the first visible pose against the uninterrupted instance.
+    const revealed = other?.observation.hidden && turretDeg !== 0
+    if (other) {
+      other.observation.angle = observation.angle
+      other.observation.hidden = turretDeg === 0
+      other.host.show(at)
+      if (masked.visible === other.observation.hidden) throw new Error('涂装显隐未生效 ' + label)
+    }
     for (const [name, property, value] of expected) {
       const actual = joints.get(name)?.[property].toArray()
       const near = sign => actual?.every((v, i) => Math.abs(sign * v - value[i]) <= 2e-5 * Math.max(1, Math.abs(v)))
       if (!near(1) && (property !== 'quaternion' || !near(-1))) {
         throw new Error('动画重入姿态不符 ' + JSON.stringify({ label, at, name, property, actual, value }))
       }
+      if (revealed) {
+        const resumed = alternate.get(name)?.[property].toArray()
+        if (!resumed?.every((x, i) => x === actual[i])) throw new Error('重显后关节姿态不一致 ' + label)
+        revealChecks++
+      }
       checks++
     }
   }
   host.show(0)
-  return { label, checks, samples: poses.length * 2, turretSamples: poses.filter(p => p.turretDeg !== undefined).length * 2 }
+  return { checks, revealChecks }
 }
 
 function mountedModel(sample, scene, result, label) {
@@ -399,7 +432,7 @@ async function renderPart(renderer, sample) {
     const firstFrame = { rates: { ...rates }, sprites: { ...sprites }, meshes: { ...meshes } }
     const draws = renderer.info.render.calls
     const garage = sample.garage ? verifyGarage(renderer, view, camera, model, sample) : undefined
-    const motionPoses = verifyMotionPoses(view, model, sample.motionPoses, label)
+    const motionPoses = await verifyMotionPoses(view, model, sample, label)
     const branches = verifyParticleBranches(renderer, view, camera, label, model)
     const socketBursts = verifySocketWinds(renderer, view, camera, label, socketWinds)
     const effectCues = verifyEffectCues(view, label, effects)
@@ -420,8 +453,9 @@ async function renderPart(renderer, sample) {
       camera.updateMatrixWorld()
       history = await compareHistory(renderer, sample, view, camera, label)
     }
+    const speedPreview = await verifySpeedPreview(sample, model, view, renderer, camera, label)
     if (renderer.getContext().getError() !== 0) throw new Error('WebGL 错误 ' + label)
-    return { file, state, scene: sample.scene, partial: status === 'unsupported',
+    return { file, state, scene: sample.scene, speedPreview, partial: status === 'unsupported',
       draws, fades, history, nested, paths, sockets, switches, branches, socketBursts, droppedCurves, ...firstFrame, pulseReads, meshBirths, spriteBirths, rateBirths, motionPoses, effectCues, garage }
   } finally {
     host.dispose()
