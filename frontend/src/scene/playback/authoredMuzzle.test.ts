@@ -49,6 +49,59 @@ it('loads a preset once and samples each active shot independently on replay tim
   expect(fx.root.parent).toBeNull()
 })
 
+it('advances independent one-shot rate clocks at spawn, on seek and when a retired muzzle is reused', async () => {
+  const { buildAmbientParticles } = await vi.importActual<typeof import('./ambientParticles.js')>('./ambientParticles.js')
+  const scene = new THREE.Scene()
+  const row = {
+    texture: 0, frames: [[0, 0, 1, 1, 0, 0, 1, 1]], shape: 'point', position: [0, 0, 0],
+    color: [1, 1, 1], alpha: 1, size: [1, 1], sizeVariation: [0, 0], blend: 'additive',
+    count: 12, countVariation: 0, life: .2, lifeVariation: 0, duration: 2, offset: 0,
+    radius: 0, innerRadius: 0, angleBase: 0, angleVariation: 0, range: 0, speed: 0, speedVariation: 0,
+    rotation: 0, rotationVariation: 0, spin: 0, alphaOverLife: [[0, 1]], sizeOverLife: [[0, 1]],
+    birthWindow: [0, 1.5], repeatCount: 1,
+  }
+  const model = new THREE.Scene()
+  model.userData = { gunEffectEnd: 2, gunEffectComplete: true, ambientParticles: [row] }
+  const source = { scene: model, parser: { getDependency: async () => new THREE.Texture() } }
+  const preset = await buildAmbientParticles(source)
+  expect(preset.builtEntries).toBe(1)
+  asset.bytes.mockReset().mockResolvedValue(new Uint8Array(1))
+  asset.parse.mockReset().mockResolvedValue(source)
+  asset.build.mockReset().mockResolvedValue(preset)
+  const fx = createAuthoredMuzzle(() => scene, () => {})
+  const ready = vi.fn()
+  const origin = new THREE.Vector3(), ahead = new THREE.Vector3(0, 0, 1)
+  const active = (index: number) => (fx.root.children[index].children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>).material
+  try {
+    fx.prepare('single.glb', ready)
+    await vi.waitFor(() => expect(ready).toHaveBeenCalledOnce())
+    expect(fx.spawn('single.glb', 1, 13, 13.25, origin, ahead)).toBe(true)
+    expect(fx.spawn('single.glb', 2, 13.125, 13.25, origin, ahead)).toBe(true)
+    const a = active(0).uniforms.uRateClock, b = active(1).uniforms.uRateClock
+    expect(a.value.x).toBe(3)
+    expect(b.value.x).toBe(1)
+    expect(a.value).not.toBe(b.value)
+    expect(a.value).not.toBe(preset.materials[0].uniforms.uRateClock.value)
+    expect(preset.materials[0].uniforms.uRateClock.value.x).toBe(0)
+    for (const tick of [4, 7, 16, 18, 7, 4]) {
+      const time = 13 + tick / 12, before = new Float64Array([time])
+      new BigUint64Array(before.buffer)[0]--
+      fx.update(before[0])
+      expect(a.value.x).toBe(tick - 1)
+      fx.update(time)
+      expect(a.value.toArray()).toEqual([tick, 0, 12, 3])
+      expect(b.value.x).toBe(tick - 2)
+    }
+    fx.clear()
+    expect(fx.spawn('single.glb', 3, 51, 51 + 1 / 12, origin, ahead)).toBe(true)
+    expect(active(0).uniforms.uRateClock.value.toArray()).toEqual([1, 0, 12, 3])
+    fx.update(53)
+    expect(fx.root.children).toHaveLength(0)
+  } finally {
+    fx.dispose()
+  }
+})
+
 it('discards a preset finishing after its replay session was disposed', async () => {
   asset.bytes.mockResolvedValue(new Uint8Array(1))
   const { group, material } = preparedScene()

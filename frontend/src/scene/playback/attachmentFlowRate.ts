@@ -31,29 +31,44 @@ export function usesRateClock(p: AmbientParticles) {
     && !p.simpleForce && !p.particleGravity && !p.frequencyWinds && !p.wind && !p.winds
 }
 
+// Muzzle instances clone the preset material, but neither the binding
+// nor its mutable uniform belongs to the shared geometry or to the preset.
+const rateSources = new WeakMap<ShaderMaterial, AmbientParticles>()
+
+export function instanceRateClock(source: ShaderMaterial, target: ShaderMaterial) {
+  const row = rateSources.get(source)
+  return row && createRateClock(target, row)
+}
+
+export function bindRateClock(material: ShaderMaterial, p: AmbientParticles) {
+  rateSources.set(material, p)
+  bindParticleWindow(material, createRateClock(material, p))
+}
+
 // A prewarmed effect reaches its authored end before the next update clears
 // it and runs the warmup again. Keep the last birth and fractional age apart
 // so the shader never has to subtract two times near 10,000 seconds.
-export function bindRateClock(material: ShaderMaterial, p: AmbientParticles) {
+function createRateClock(material: ShaderMaterial, p: AmbientParticles) {
   const warm = p.prewarm ?? 0, period = p.duration - warm
   const once = p.repeatCount === 1
   const stop = once ? completedTicks(p.birthWindow![1]) : Infinity
   const clock = new Vector4(0, 0, p.count, rateSlots(p))
   material.uniforms.uRateClock = { value: clock }
-  function sample(time: number) {
-    if (time < p.offset || (once && time >= p.offset + p.duration)) {
+  function sample(time: number, origin = 0) {
+    const offset = origin + p.offset
+    if (time < offset || (once && time >= offset + p.duration)) {
       clock.x = -1
       return
     }
-    let cycle = completedCycles(time, p.offset, period)
-    if (cycle > 0 && time === p.offset + cycle * period) cycle--
-    const start = p.offset + cycle * period
+    let cycle = completedCycles(time, offset, period)
+    if (cycle > 0 && time === offset + cycle * period) cycle--
+    const start = offset + cycle * period
     const births = Math.floor(Math.min(stop, completedTicks(time, start)) * p.count / particleHz)
     clock.x = warm * p.count + births
     clock.y = time - (start + Math.ceil(births * particleHz / p.count) / particleHz)
   }
   sample(0)
-  bindParticleWindow(material, sample)
+  return sample
 }
 
 // The CPU supplies a bounded ring. Each occupied slot represents the
