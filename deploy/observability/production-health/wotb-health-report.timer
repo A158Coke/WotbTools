@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the Grafana investigation dashboard after each health round
+
+[Timer]
+OnCalendar=*-*-* *:01/5:15 UTC
+AccuracySec=5s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

@@ -19,13 +19,14 @@ class ObservabilityDashboardContractTest {
     private static final ObjectMapper JSON = JsonMapper.builder().build();
     private static final Set<String> UIDS = Set.of("wotbtools-active-users", "wotbtools-feature-usage",
             "wotbtools-android-downloads", "wotbtools-ai-token-usage", "wotbtools-backend-error-logs");
+    private static final String HEALTH_UID = "wotbtools-ai-investigations";
     private static final String ENGINEERING_UID = "wotbtools-engineering-overview";
 
     @Test
     void rebuiltDashboardsHaveUniqueIdentityAndTimeScope() throws Exception {
         final Path directory = resolve("deploy/observability/grafana/dashboards");
         try (Stream<Path> files = Files.list(directory)) {
-            assertEquals(Stream.concat(UIDS.stream(), Stream.of(ENGINEERING_UID))
+            assertEquals(Stream.concat(UIDS.stream(), Stream.of(ENGINEERING_UID, HEALTH_UID))
                             .map(uid -> uid + ".json").collect(Collectors.toSet()),
                     files.filter(path -> path.toString().endsWith(".json"))
                             .map(path -> path.getFileName().toString()).collect(Collectors.toSet()));
@@ -41,6 +42,19 @@ class ObservabilityDashboardContractTest {
                 assertTrue(UIDS.contains(link.path("url").asText().replace("/d/", "")));
             }
         }
+    }
+
+    @Test
+    void healthSeparatesRuleTransitionsFromPrivateInvestigationSummaries() throws Exception {
+        final JsonNode health = dashboard(HEALTH_UID);
+        assertEquals(HEALTH_UID, health.path("uid").asText());
+        final String events = query(HEALTH_UID, "异常记录  ·  Pending / Firing");
+        assertTrue(events.contains("owner=\"production-anomaly\""));
+        assertTrue(events.contains("pending|firing"));
+        assertTrue(events.contains("unless") && events.contains("offset 15s"));
+        final String reports = query(HEALTH_UID, "调查报告  ·  结论、依据与下一步");
+        assertTrue(reports.contains("job=\"wotb-health\"") && reports.contains("reports > 0"));
+        assertTrue(reports.contains("compliance!=\"security\""));
     }
 
     @Test
