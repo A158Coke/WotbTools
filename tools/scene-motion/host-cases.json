@@ -50,6 +50,12 @@
   {
     "file": "scenes/3d/Tanks/Customization/Set_Retro_Drone.sc2.json",
     "owner": 51,
+    "additionalOwners": [50],
+    "signals": ["onBattleStart"]
+  },
+  {
+    "file": "scenes/3d/Tanks/Customization/Set_Retro_Drone.sc2.json",
+    "owner": 51,
     "signals": [
       "AttackerRichochetEmeny",
       "AttackerDidNotPierceEnemy"

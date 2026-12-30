@@ -55,9 +55,13 @@ function draw(index) {
 
 function reference(row, birth, tick, fraction, target, spawn) {
   const { center: [x, y, z], radius, power, powerVariation, animation } = row.pointGravity
-  const center = new THREE.Vector3(x, z, -y)
+  // Check in absolute coordinates, independently of the shader's
+  // relative integration. The scene root converts DAVA Z-up to Y-up.
+  const [ox, oy, oz] = row.position
+  const origin = new THREE.Vector3(ox, oz, -oy)
+  const center = new THREE.Vector3(x, z, -y).add(origin)
   const goal = center.clone().addScaledVector(target, radius)
-  const position = new THREE.Vector3(spawn.x, spawn.z, -spawn.y), velocity = new THREE.Vector3()
+  const position = new THREE.Vector3(spawn.x, spawn.z, -spawn.y).add(origin), velocity = new THREE.Vector3()
   let age = 0, frame = 0, phase = 0, killed = false
   function advance(dt) {
     age += dt
@@ -243,6 +247,16 @@ export async function verifyPointGravity(renderer) {
       frameFPS: 60, loopFrames: false, blendFrames: false, size: [2, 2],
       pointGravity: { ...gravity, power: zero, powerVariation: zero },
     }, [60, 61, 62, 63, 64, 75, 76, 90, 61])
+    // Translation carries both the particle and its attractor. At the
+    // shared origin the birth touches immediately, irrespective of X.
+    for (const position of [zero, [1, 0, 0]]) {
+      total += await run({ position, pointGravity: { ...gravity, center: zero } }, [59, 60, 61, 62, 60])
+    }
+    // Moving only the origin must not turn a separated target into a hit.
+    for (const position of [zero, [1, -.5, .75]]) {
+      total += await run({ position, pointGravity: { ...gravity, center: [1, -.5, .75] } },
+        [59, 60, 61, 62, 65, 85.5, 90, 119, 120, 61])
+    }
     // Step zero hits the sphere boundary. The killing step still submits
     // the particle; the next complete step must remove it.
     total += await run({ pointGravity: { ...gravity, center: [.25, 0, 0] } }, [59, 60, 61, 62, 120, 121, 60])

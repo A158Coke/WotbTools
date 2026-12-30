@@ -1,5 +1,8 @@
 """Finite detector and evidence contracts shared by the runner and MCP transport."""
 from dataclasses import dataclass
+import os
+from pathlib import Path
+import stat
 
 FIRING = 'ALERTS{alertstate="firing"}'
 SERVICES = ("wotb-backend", "ai-service")
@@ -46,6 +49,25 @@ def detectors():
 DETECTORS = detectors()
 
 
+def queue_snapshot(evidence):
+    """Pair vectors by scrape identity, never by position. Return only anonymous pairs."""
+    vectors = {}
+    for field in ("queue_depth", "in_flight"):
+        values = vectors[field] = {}
+        for row in evidence[field]:
+            target = row.get("target")
+            if not target or target in values:
+                return [], "queue:ambiguous_instance"
+            values[target] = row["value"]
+    depths, running = vectors["queue_depth"], vectors["in_flight"]
+    if not depths or depths.keys() != running.keys():
+        return [], "queue:unpaired_instances"
+    pairs = [{"queue_depth": depths[k], "in_flight": running[k]} for k in sorted(depths)]
+    if not any(row["queue_depth"] > 0 and row["in_flight"] > 0 for row in pairs):
+        return pairs, "queue:condition_not_observed"
+    return pairs, None
+
+
 def version_query(service):
     if service not in SERVICES:
         raise ValueError("unknown service")
@@ -65,3 +87,19 @@ INSTANT_QUERIES = {FIRING, *(version_query(s) for s in SERVICES),
 
 def allowed_instant(expr):
     return isinstance(expr, str) and expr in INSTANT_QUERIES
+
+
+def private_credential(path):
+    if not path.is_absolute() or path.is_symlink() or not path.is_file():
+        return False
+    if os.name != "posix":
+        return True
+    info = path.stat()
+    mode = stat.S_IMODE(info.st_mode)
+    if not mode & 0o077:
+        return True
+    # systemd 255 grants the dynamic UID read access via a named ACL. Its
+    # mask appears as group read on the root-owned, read-only credential mount.
+    return (mode == 0o440 and info.st_uid == info.st_gid == 0
+            and path.parent.parent == Path("/run/credentials") and path.resolve() == path
+            and bool(os.statvfs(path).f_flag & os.ST_RDONLY))

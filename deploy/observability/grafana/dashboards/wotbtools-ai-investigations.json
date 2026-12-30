@@ -1,0 +1,823 @@
+{
+  "uid": "wotbtools-ai-investigations",
+  "title": "AI 调查报告",
+  "description": "生产健康巡检、待确认异常、正式告警与只读 AI 调查。北京时间，数据保留约 7 天。",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "timezone": "Asia/Shanghai",
+  "refresh": "1m",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "tags": [
+    "wotbtools",
+    "AI",
+    "生产监控"
+  ],
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "后端错误日志",
+      "type": "link",
+      "url": "/d/wotbtools-backend-error-logs",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "title": "工程概览",
+      "type": "link",
+      "url": "/d/wotbtools-engineering-overview",
+      "keepTime": true,
+      "targetBlank": false
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "最近巡检",
+      "type": "stat",
+      "description": "所选范围内最后一条巡检回执。每 5 分钟巡检，通常延后约 75 秒同步。超过 10 分钟请检查同步任务。",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "max(max_over_time({job=\"wotb-health\",component=\"investigations\",compliance!=\"security\"} | json time_ms=\"time_ms\" | unwrap time_ms | __error__=\"\" [$__range]))",
+          "editorMode": "code",
+          "queryType": "instant",
+          "direction": "backward",
+          "maxLines": 500
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "horizontal",
+        "justifyMode": "center",
+        "wideLayout": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dateTimeFromNow",
+          "decimals": 0,
+          "noValue": "无数据",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "巡检回执",
+      "type": "stat",
+      "description": "已同步至 Loki 的巡检轮次，包含监控不可用的回执。缺失数据不计为零。",
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(count_over_time({job=\"wotb-health\",component=\"investigations\",compliance!=\"security\"}[$__range]))",
+          "editorMode": "code",
+          "queryType": "instant",
+          "direction": "backward",
+          "maxLines": 500
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "horizontal",
+        "justifyMode": "center",
+        "wideLayout": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "无数据",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "进入待确认",
+      "type": "stat",
+      "description": "按规则和服务从未激活进入 pending 的次数。同一次异常连续采样只记一次。",
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(count_over_time((timestamp(ALERTS{owner=\"production-anomaly\",alertstate=\"pending\"}) * 1000 unless ALERTS{owner=\"production-anomaly\",alertstate=\"pending\"} offset 15s)[$__range:15s])) or (0 * max(count_over_time(prometheus_rule_group_last_evaluation_timestamp_seconds{rule_group=~\".*;wotb-production-anomalies\"}[$__range])))",
+          "editorMode": "code",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "horizontal",
+        "justifyMode": "center",
+        "wideLayout": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "无数据",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "orange"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "转为正式告警",
+      "type": "stat",
+      "description": "进入 firing 的次数。五分钟巡检可能错过较短的告警。",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(count_over_time((timestamp(ALERTS{owner=\"production-anomaly\",alertstate=\"firing\"}) * 1000 unless ALERTS{owner=\"production-anomaly\",alertstate=\"firing\"} offset 15s)[$__range:15s])) or (0 * max(count_over_time(prometheus_rule_group_last_evaluation_timestamp_seconds{rule_group=~\".*;wotb-production-anomalies\"}[$__range])))",
+          "editorMode": "code",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "horizontal",
+        "justifyMode": "center",
+        "wideLayout": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "无数据",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "red"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "title": "调查报告",
+      "type": "stat",
+      "description": "每个被选中的告警产生一份报告，包含模型不可用时的规则报告。",
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(sum_over_time({job=\"wotb-health\",component=\"investigations\",compliance!=\"security\"} | json reports=\"reports\" | unwrap reports | __error__=\"\" [$__range]))",
+          "editorMode": "code",
+          "queryType": "instant",
+          "direction": "backward",
+          "maxLines": 500
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "horizontal",
+        "justifyMode": "center",
+        "wideLayout": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "无数据",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "title": "AI 成功调用",
+      "type": "stat",
+      "description": "每轮最多一次模型请求。仅统计成功返回并通过校验的批次，不代表账单。",
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(sum_over_time({job=\"wotb-health\",component=\"investigations\",compliance!=\"security\"} | json completed=\"completed\" | unwrap completed | __error__=\"\" [$__range]))",
+          "editorMode": "code",
+          "queryType": "instant",
+          "direction": "backward",
+          "maxLines": 500
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "horizontal",
+        "justifyMode": "center",
+        "wideLayout": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "无数据",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "purple"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "title": "异常记录  ·  Pending / Firing",
+      "type": "table",
+      "description": "每次进入新状态显示一行，按发生时间倒序。待确认会在条件消失后自动解除，只有持续越线才会进入正式告警。这里是历史记录，不代表故障仍在持续。",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(timestamp(ALERTS{owner=\"production-anomaly\",alertstate=~\"pending|firing\"}) * 1000 unless ALERTS{owner=\"production-anomaly\",alertstate=~\"pending|firing\"} offset 15s)[$__range:15s]",
+          "editorMode": "code",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "进入时间",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": true
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "进入时间"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 204
+              },
+              {
+                "id": "unit",
+                "value": "time:MM-DD HH:mm:ss"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "状态"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 164
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "pending": {
+                        "text": "待确认 · Pending",
+                        "index": 0,
+                        "color": "orange"
+                      },
+                      "firing": {
+                        "text": "正式告警 · Firing",
+                        "index": 1,
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "服务"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "wotb-backend": {
+                        "text": "Business API",
+                        "index": 0
+                      },
+                      "ai-service": {
+                        "text": "AI Service",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "异常类型"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "WotbTargetDown": {
+                        "text": "抓取目标不可达",
+                        "index": 0
+                      },
+                      "WotbTargetMissing": {
+                        "text": "抓取目标缺失",
+                        "index": 1
+                      },
+                      "WotbBackendHighLatency": {
+                        "text": "接口延迟 p95 > 2 秒",
+                        "index": 2
+                      },
+                      "WotbBackendHighErrorRate": {
+                        "text": "接口 5xx 比例 > 5%",
+                        "index": 3
+                      },
+                      "WotbAiQueuePressure": {
+                        "text": "AI 任务持续排队",
+                        "index": 4
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "触发后级别"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 128
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "critical": {
+                        "text": "严重",
+                        "index": 0,
+                        "color": "red"
+                      },
+                      "warning": {
+                        "text": "警告",
+                        "index": 1,
+                        "color": "orange"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "持续门槛"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 124
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "availability": {
+                        "text": "2 分钟",
+                        "index": 0
+                      },
+                      "telemetry_missing": {
+                        "text": "2 分钟",
+                        "index": 1
+                      },
+                      "latency": {
+                        "text": "5 分钟",
+                        "index": 2
+                      },
+                      "queue_pressure": {
+                        "text": "5 分钟",
+                        "index": 3
+                      },
+                      "error_rate": {
+                        "text": "5 分钟",
+                        "index": 4
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "Value",
+                "alertstate",
+                "service",
+                "alertname",
+                "severity",
+                "signal"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "Value": 0,
+              "alertstate": 1,
+              "service": 2,
+              "alertname": 3,
+              "severity": 4,
+              "signal": 5
+            },
+            "renameByName": {
+              "Value": "进入时间",
+              "alertstate": "状态",
+              "service": "服务",
+              "alertname": "异常类型",
+              "severity": "触发后级别",
+              "signal": "持续门槛"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "调查报告  ·  结论、依据与下一步",
+      "type": "logs",
+      "description": "仅展示脱敏摘要。AI 未完成时保留规则建议。点击右上角时间控件可回看最近 7 天。",
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 17,
+        "h": 8
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{job=\"wotb-health\",component=\"investigations\",compliance!=\"security\"} | json | reports > 0 | __error__=\"\" | line_format \"{{.details}}\"",
+          "editorMode": "code",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 500
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": false,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 9,
+      "type": "text",
+      "title": "如何解读",
+      "gridPos": {
+        "x": 17,
+        "y": 13,
+        "w": 7,
+        "h": 8
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**待确认**　规则每 15 秒评估。短暂越线会自动解除，不调用 AI。表格记录进入时间，不代表当前仍有故障。\n\n**正式告警**　持续 2 或 5 分钟后触发。每 5 分钟巡检一次，短告警可能在巡检前恢复，持续告警有 30 分钟冷却。\n\n**没有报告？**　先看最近巡检与调查报告数。报告数为 0 表示这一时段没有深查，若回执过期或无数据，请检查同步任务。"
+      }
+    },
+    {
+      "id": 10,
+      "title": "巡检异常与降级  ·  含手动试跑",
+      "type": "logs",
+      "description": "包含单次手动试跑，监控不可用或模型降级时显示。日常空轮不在此显示。",
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 24,
+        "h": 5
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{job=\"wotb-health\",component=\"investigations\",compliance!=\"security\"} | json | status=\"monitor_unavailable\" or model!~\"completed|not_called\" | __error__=\"\" | line_format \"{{if eq .status \\\"monitor_unavailable\\\"}}监控不可用{{else}}调查降级{{end}}  ·  {{if eq .model \\\"not_called\\\"}}未调用模型{{else}}模型状态 {{.model}}{{end}}\"",
+          "editorMode": "code",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 500
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": false,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    }
+  ]
+}

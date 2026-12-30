@@ -1,0 +1,41 @@
+[Unit]
+Description=Read-only production health investigation
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=wotb-health
+StateDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/opt/wotb-health
+LoadCredentialEncrypted=grafana:/etc/wotb-health/grafana.cred
+LoadCredentialEncrypted=openai:/etc/wotb-health/openai.cred
+Environment=WOTB_HEALTH_TOKEN_FILE=%d/grafana
+Environment=WOTB_HEALTH_OPENAI_KEY_FILE=%d/openai
+Environment=WOTB_HEALTH_GRAFANA_URL=https://monitor.wotbtools.com
+Environment=WOTB_HEALTH_MCP_BINARY=/opt/wotb-health/mcp-grafana
+ExecStart=/usr/bin/python3 -E -s -S -B /opt/wotb-health/investigate.py --state-dir /var/lib/wotb-health/state
+TimeoutStartSec=60
+TimeoutStopSec=3
+LogNamespace=wotb-health
+LimitCORE=0
+MemoryMax=256M
+TasksMax=64
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+InaccessiblePaths=-/run/docker.sock -/run/containerd -/opt/wotb -/opt/wotb-tx
+IPAddressDeny=127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16
+IPAddressAllow=127.0.0.53/32
