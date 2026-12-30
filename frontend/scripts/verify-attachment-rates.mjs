@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
+import { GLB_BUFFER } from '@gltf-transform/core'
 import { attachmentPartial } from '../src/scene/tankViewer/appearance.ts'
 
 // Check the declared archive independently of the renderer. A missing
@@ -86,13 +87,13 @@ function verifySpeedRegistrations(references, extras, textures) {
 }
 
 // Load the same schema as the renderer from this checkout, never from a candidate.
-let particleSchema
-async function particleValidator() {
+let particleSchema, meshSchema
+async function validator(file) {
   const { runnerImport } = await import('vite')
   const root = fileURLToPath(new URL('../', import.meta.url))
-  const path = fileURLToPath(new URL('../src/scene/playback/ambientParticleSchema.ts', import.meta.url))
+  const path = fileURLToPath(new URL(file, import.meta.url))
   const { module } = await runnerImport(path, { root })
-  return module.particlesEntry
+  return module
 }
 
 function checkClampedTexture(row, json) {
@@ -112,11 +113,15 @@ function checkPartialMounts(references, support, label) {
 function rejectMisplacedBursts(extras, scene) {
   if (!extras) return
   if (!scene) {
-    assert(extras.wotbDetachedRates === undefined
+    assert(extras.wotbDetachedRates === undefined && extras.wotbDetachedMeshes === undefined
+      && extras.wotbPreviewSupport?.particles?.requires_detached_mesh_inputs === undefined
       && extras.wotbPreviewSupport?.particles?.requires_detached_burst_inputs === undefined,
     'Detached rates require an attachment scene')
   }
-  const ordinary = [extras.ambientParticles, extras.wotbSpeedRates?.layers, extras.wotbNestedRates?.layers]
+  assert(!extras.ambientMeshParticles?.some(row => row?.detached !== undefined),
+    'Internal detached mesh binding in an ordinary layer')
+  const ordinary = [extras.ambientParticles, extras.ambientMeshParticles, extras.ambientSprites,
+    extras.wotbSpeedRates?.layers, extras.wotbNestedRates?.layers]
   for (const rows of ordinary) {
     assert(!rows?.some(row => row?.detachedBurst !== undefined), 'Detached burst outside its envelope')
   }
@@ -135,9 +140,89 @@ export function verifyRateOwners(json, attachment) {
   for (const scene of json.scenes) rejectMisplacedBursts(scene.extras, attachment)
 }
 
+function detachedLayers(references, extras, envelope, diagnostic, label) {
+  const support = extras?.wotbPreviewSupport
+  const required = support?.particles?.[diagnostic]
+  if (envelope === undefined) {
+    assert.equal(required, undefined, 'Missing ' + label + ' envelope')
+    return []
+  }
+  assert(envelope?.schema === 1 && Array.isArray(envelope.layers) && envelope.layers.length > 0
+    && envelope.layers.length <= 16 && envelope.layers.length === required && support.partial === true,
+  'Invalid ' + label + ' count or diagnostics')
+  assert(extras.gunEffectEnd === undefined && extras.wotbAttachmentRelayPeriod === undefined
+    && extras.wotbAttachmentParticleLoop === undefined && extras.wotbAttachmentHideAt === undefined,
+  'Conflicting ' + label + ' clock')
+  checkPartialMounts(references, support, label)
+  for (const { part, state } of references) {
+    assert(state !== undefined && part.states[state].partial === true, 'Missing ' + label + ' state flag')
+  }
+  return envelope.layers
+}
+
+function referenced(array, index, label) {
+  assert(Array.isArray(array) && Number.isSafeInteger(index) && index >= 0 && array[index], 'Missing ' + label)
+  return array[index]
+}
+
+// This custom mesh is referenced by scene extras, not by a glTF node.
+// Check its actual buffers before the browser tries to draw any instances.
+function checkMeshAccessor(json, bytes, index, width, vertices) {
+  const accessor = referenced(json.accessors, index, 'mesh accessor')
+  const view = referenced(json.bufferViews, accessor.bufferView, 'mesh buffer view')
+  const { type, componentType, count, byteOffset = 0 } = accessor
+  const size = width === 1 ? ({ 5123: 2, 5125: 4 })[componentType] : 4
+  assert(Number.isInteger(componentType) && size && !accessor.sparse && !accessor.normalized
+    && Number.isSafeInteger(count) && count > 0
+    && (width === 1 ? type === 'SCALAR' && count % 3 === 0
+      : type === 'VEC' + width && componentType === 5126 && (vertices === undefined || vertices === count)),
+  'Invalid detached mesh accessor')
+  const start = view.byteOffset ?? 0, stride = view.byteStride ?? width * size
+  assert(view.buffer === 0 && [start, view.byteLength, stride, byteOffset].every(Number.isSafeInteger)
+    && start >= 0 && start + view.byteLength <= bytes.byteLength && byteOffset >= 0
+    && stride >= width * size && stride % size === 0 && (start + byteOffset) % size === 0
+    && (width !== 1 || stride === size)
+    && byteOffset + (count - 1) * stride + width * size <= view.byteLength,
+  'Truncated detached mesh accessor')
+  const data = new DataView(bytes.buffer, bytes.byteOffset + start, view.byteLength)
+  for (let i = 0, offset = byteOffset; i < count; i++, offset += stride) {
+    if (width === 1) {
+      const value = size === 4 ? data.getUint32(offset, true) : data.getUint16(offset, true)
+      assert(value < vertices, 'Detached mesh index out of bounds')
+    } else {
+      for (let k = 0; k < width; k++) assert(Number.isFinite(data.getFloat32(offset + k * 4, true)), 'Nonfinite mesh vertex')
+    }
+  }
+  return count
+}
+
+function checkDetachedResources(row, json, bytes) {
+  const maps = [row.texture, row.mask.texture, row.vertexAnimation.texture]
+  for (const index of maps) {
+    const texture = referenced(json.textures, index, 'detached mesh texture')
+    const sampler = referenced(json.samplers, texture.sampler, 'detached mesh sampler')
+    assert(sampler.wrapS === 10497 && sampler.wrapT === 10497 && sampler.magFilter === 9729 && sampler.minFilter === 9729,
+      'Invalid detached mesh sampler')
+    const image = referenced(json.images, texture.source, 'detached mesh image')
+    const view = referenced(json.bufferViews, image.bufferView, 'detached mesh image buffer')
+    const start = view.byteOffset ?? 0
+    assert(view.buffer === 0 && Number.isSafeInteger(start) && start >= 0 && Number.isSafeInteger(view.byteLength)
+      && view.byteLength > 0 && start + view.byteLength <= bytes.byteLength, 'Truncated detached mesh image')
+  }
+  const { primitives } = referenced(json.meshes, row.mesh, 'detached mesh')
+  assert(Array.isArray(primitives) && primitives.length === 1 && (primitives[0].mode === undefined || primitives[0].mode === 4),
+    'Expected one detached triangle mesh')
+  const { attributes, indices } = primitives[0]
+  assert.deepEqual(Object.keys(attributes).sort(), ['NORMAL', 'POSITION', 'TEXCOORD_0'], 'Unexpected mesh channels')
+  const vertices = checkMeshAccessor(json, bytes, attributes.POSITION, 3)
+  checkMeshAccessor(json, bytes, attributes.NORMAL, 3, vertices)
+  checkMeshAccessor(json, bytes, attributes.TEXCOORD_0, 2, vertices)
+  checkMeshAccessor(json, bytes, indices, 1, vertices)
+}
+
 // A deterministic preview cannot certify the original direction table,
 // allocation order or moving host. Every mount must report those gaps.
-export async function verifyRateRegistrations(references, extras, json) {
+export async function verifyRateRegistrations(references, extras, json, resources) {
   verifySpeedRegistrations(references, extras, json.textures)
   const points = (extras?.ambientParticles ?? []).filter(row => row?.pointGravity !== undefined)
   const support = extras?.wotbPreviewSupport
@@ -147,30 +232,26 @@ export async function verifyRateRegistrations(references, extras, json) {
     checkPartialMounts(references, support, 'point gravity')
   } else assert.equal(declared, undefined, 'Missing point gravity layer')
 
-  const envelope = extras?.wotbDetachedRates
-  const required = support?.particles?.requires_detached_burst_inputs
-  if (envelope !== undefined) {
-    assert(envelope?.schema === 1 && Array.isArray(envelope.layers) && envelope.layers.length > 0
-      && envelope.layers.length <= 16 && envelope.layers.length === required && support.partial === true,
-    'Invalid detached burst count or diagnostics')
-    assert(extras.gunEffectEnd === undefined && extras.wotbAttachmentRelayPeriod === undefined
-      && extras.wotbAttachmentParticleLoop === undefined && extras.wotbAttachmentHideAt === undefined,
-    'Conflicting detached burst clock')
-    checkPartialMounts(references, support, 'detached burst')
-    for (const { part, state } of references) {
-      assert(state !== undefined && part.states[state].partial === true, 'Missing detached burst state flag')
+  const bursts = detachedLayers(references, extras, extras?.wotbDetachedRates,
+    'requires_detached_burst_inputs', 'detached burst')
+  const meshes = detachedLayers(references, extras, extras?.wotbDetachedMeshes,
+    'requires_detached_mesh_inputs', 'detached mesh')
+  if (meshes.length) {
+    const { validDetachedMesh } = await (meshSchema ??= validator('../src/scene/tankViewer/detachedMeshSchema.ts'))
+    for (const row of meshes) {
+      assert(validDetachedMesh(row), 'Unsupported detached mesh layer')
+      checkDetachedResources(row, json, resources[GLB_BUFFER])
     }
-  } else assert.equal(required, undefined, 'Missing detached burst envelope')
-
-  if (!points.length && !envelope) return
-  const valid = await (particleSchema ??= particleValidator())
+  }
+  if (!points.length && !bursts.length) return
+  const { particlesEntry: valid } = await (particleSchema ??= validator('../src/scene/playback/ambientParticleSchema.ts'))
   for (const row of points) {
     assert(valid(row) && Number.isInteger(row.prewarm), 'Unsupported point gravity layer')
     checkRateGeometry(row)
     checkClampedTexture(row, json)
   }
-  for (const row of envelope?.layers ?? []) {
-    assert(row?.detachedBurst?.schema === 1 && row.mdVariant === undefined && valid(row), 'Unsupported detached burst layer')
+  for (const row of bursts) {
+    assert(row?.detachedBurst?.schema === 1 && row.mesh === undefined && row.mdVariant === undefined && valid(row), 'Unsupported detached burst layer')
     checkRateGeometry(row)
     const texture = checkClampedTexture(row, json)
     assert(row.frames.length === 1 && Number.isSafeInteger(texture.source) && texture.source >= 0

@@ -25,7 +25,7 @@ function stableDirection({ direction, variation }: DetachedBurst) {
       Math.abs(v) > variation[axis] + 1e-6 && (i === 0 || hold[i - 1] || keys[i - 1][1] * v > 0)))
 }
 
-function guaranteedBirth({ gap, end, finish }: DetachedBurst, count: number) {
+export function guaranteedBirth({ gap, end, finish }: Pick<DetachedBurst, 'gap' | 'end' | 'finish'>, count: number) {
   let active = 0, origin = 0
   for (let t = 1; t <= completedTicks(finish); t++) {
     const local = (t - origin) / particleHz

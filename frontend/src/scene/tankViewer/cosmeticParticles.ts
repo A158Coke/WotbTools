@@ -39,7 +39,8 @@ export async function setupParticleEffects(
   const targets: THREE.Object3D[] = []
   model.traverse(node => {
     const data = node.userData
-    if (data.wotbDetachedRates !== undefined || data.wotbSpeedRates !== undefined || data.wotbPathStripes !== undefined || data.wotbNestedRates !== undefined || data.ambientParticles !== undefined
+    if (data.wotbDetachedMeshes !== undefined || data.wotbDetachedRates !== undefined
+        || data.wotbSpeedRates !== undefined || data.wotbPathStripes !== undefined || data.wotbNestedRates !== undefined || data.ambientParticles !== undefined
         || data.ambientSprites !== undefined || data.ambientMeshParticles !== undefined || data.attachmentStripes !== undefined) targets.push(node)
   })
   const layers = await Promise.all(targets.map(async target => {
@@ -48,7 +49,7 @@ export async function setupParticleEffects(
         mapParticles, allowDetached: target === model, speedHistory: target === model && speedKmh !== undefined ? [[0, speedKmh]] : undefined,
       }),
       buildAmbientSprites({ scene: target, parser }),
-      buildAttachmentMeshParticles({ scene: target, parser }),
+      buildAttachmentMeshParticles({ scene: target, parser }, undefined, { allowDetached: target === model && !mapParticles }),
       buildAttachmentParticleStripes({ scene: target, parser, root: model }),
     ])
     const built = [particles, sprites, meshes, ribbons].filter(effect => effect.materials.length)
@@ -61,7 +62,10 @@ export async function setupParticleEffects(
     }
     const { ambientParticles, ambientSprites, ambientMeshParticles, wotbNestedRates } = target.userData
     const speed = target.userData.wotbSpeedRates, detached = target.userData.wotbDetachedRates
+    const detachedMeshes = target.userData.wotbDetachedMeshes
     const partial = ribbons.partial || missingNestedRates(target, particles.group)
+      || (detachedMeshes !== undefined && (detachedMeshes?.schema !== 1 || !Array.isArray(detachedMeshes.layers)
+        || !detachedMeshes.layers.length || detachedMeshes.layers.length > 16 || target !== model || mapParticles))
       || (detached !== undefined && (target !== model || mapParticles || detached?.schema !== 1
         || !Array.isArray(detached.layers) || !detached.layers.length || detached.layers.length > 16))
       || (speed !== undefined && (speed?.schema !== 1 || !Array.isArray(speed.layers) || !speed.layers.length))
@@ -69,7 +73,7 @@ export async function setupParticleEffects(
       || expectedRows(ambientParticles) + expectedRows(wotbNestedRates?.layers) + expectedRows(speed?.layers)
         + expectedRows(detached?.layers) !== (particles.builtEntries ?? 0)
       || expectedRows(ambientSprites) !== sprites.materials.length
-      || expectedRows(ambientMeshParticles) !== (meshes.builtEntries ?? 0)
+      || expectedRows(ambientMeshParticles) + expectedRows(detachedMeshes?.layers) !== (meshes.builtEntries ?? 0)
     return { built, stripes: ribbons.stripes, partial }
   }))
   const active = layers.flatMap(layer => layer.built)
