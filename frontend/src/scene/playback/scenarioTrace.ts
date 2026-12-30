@@ -110,6 +110,20 @@ function checkHost(trace: Trace, expected?: ScenarioHostInput) {
     && host.vehicle === expected.host.vehicle && host.owner === expected.host.owner
     && Array.isArray(host.signals) && host.signals.length === expected.host.signals.length
     && host.signals.every((v, i) => v === expected.host.signals[i]))
+  const more = expected.host.additionalOwners
+  if (more === undefined) check(host.additionalOwners === undefined)
+  else {
+    const receivers = [host.owner, ...more]
+    check(more.length > 0 && more.length < 32 && receivers.every(Number.isSafeInteger)
+      && new Set(receivers).size === receivers.length && Array.isArray(host.additionalOwners)
+      && host.additionalOwners.length === more.length && host.additionalOwners.every((id, i) => id === more[i]))
+    check(expected.events.length > 0 && expected.events.length % receivers.length === 0)
+    for (const [i, event] of expected.events.entries()) {
+      const slot = i % receivers.length, first = expected.events[i - slot]
+      check(event.owner === receivers[slot] && event.at === first.at && event.custom === first.custom
+        && host.signals.includes(event.custom))
+    }
+  }
   const external = trace.events.filter(event => event?.custom !== undefined)
   check(external.length === expected.events.length && external.every(({ at, owner, custom }, i) =>
     at === expected.events[i].at && owner === expected.events[i].owner && custom === expected.events[i].custom))

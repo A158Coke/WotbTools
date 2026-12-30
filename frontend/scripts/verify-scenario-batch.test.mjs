@@ -3,6 +3,16 @@ import { probeScenarioHost } from '../src/scene/playback/scenarioHost.ts'
 import { createScenarioTrace } from '../src/scene/playback/scenarioTrace.ts'
 import { compareBoundCases, compareScenario, eventTimes, hostCases, missingHostInput } from './verify-scenario-batch.mjs'
 
+it('reports an absent battle start separately without masking malformed or mixed signals', () => {
+  const data = { meta: { duration: 10 }, periods: [{ clock: 0, period: 2 }] }
+  const signal = ['onBattleStart']
+  expect(missingHostInput(data, signal)).toBe('Missing battle start')
+  expect(missingHostInput(data, [...signal, 'OnShoot'])).toBeUndefined()
+  for (const row of [{ period: 3, clock: 0 }, { period: 2, clock: -1 }, { period: '3', clock: 1 }, {}]) {
+    expect(missingHostInput({ ...data, periods: [row] }, signal)).toBeUndefined()
+  }
+})
+
 const scene = 'a'.repeat(64)
 const event = (at, ordinal, commands) => ({ at, owner: 7, entry: 'custom', ordinal, commands, draws: [] })
 const trace = {

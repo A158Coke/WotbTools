@@ -46,6 +46,11 @@ export function hostCases(data, source, probe) {
 // Omitted channels are distinct from empty lists. Leave malformed and mixed
 // requests to the strict host probe so a missing channel cannot mask a bad one.
 export function missingHostInput(data, signals) {
+  if (signals.length === 1 && signals[0] === 'onBattleStart' && Array.isArray(data.periods)
+      && data.periods.every(p => p && Number.isSafeInteger(p.period) && p.period !== 3
+        && Number.isFinite(p.clock) && p.clock >= 0 && p.clock <= data.meta.duration)) {
+    return 'Missing battle start'
+  }
   if (signals.length === 1 && signals[0] === 'PlayerHasDamageFromEnemy' && data.damage_events === undefined) {
     return 'Missing damage events'
   }
@@ -63,7 +68,7 @@ async function bindFixtures(repo, fixtures, input, probe) {
   for (const fixture of fixtures) {
     const raw = readFileSync(join(repo, 'common', fixture))
     const data = JSON.parse(mod.parsePlayback(raw))
-    for (const { file, owner, signals } of cases) {
+    for (const { file, owner, additionalOwners, signals } of cases) {
       const sceneSha256 = input.scenes[file]
       assert(sceneSha256, 'Missing host fixture scene ' + file)
       const reason = missingHostInput(data, signals)
@@ -71,7 +76,7 @@ async function bindFixtures(repo, fixtures, input, probe) {
         unavailable.push({ fixture: basename(fixture), file, owner, reason })
         continue
       }
-      const source = { owner, signals, replaySha256: digest(raw), effectsSha256: input.effectsSha256 }
+      const source = { owner, additionalOwners, signals, replaySha256: digest(raw), effectsSha256: input.effectsSha256 }
       for (const stream of hostCases(data, source, probe)) {
         hosts.push({ file, fixture: basename(fixture), trace: { schema: 1, sceneSha256, ...stream } })
       }
@@ -264,6 +269,7 @@ export async function auditScenarios(repo, root, fixtures, server) {
   const bound = compareBoundCases(output, input, createScenarioTrace)
   const replays = tally(hosts.map(({ trace, file, fixture }, i) => ({
     file, fixture, owner: trace.host.owner, vehicle: trace.host.vehicle, inputs: trace.events.length,
+    ...(trace.host.additionalOwners ? { additionalOwners: trace.host.additionalOwners } : {}),
     ...compareScenario(output.hosts[i], input.scenes[file], createScenarioTrace, trace),
   })))
   return {
