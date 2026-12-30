@@ -36,6 +36,10 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
       #if BIRTH_TINT
         attribute vec4 aBirthTint;
       #endif
+      #if JOINT_BURST
+        attribute float aJointAge;
+        attribute vec4 aJointSpin;
+      #endif
       attribute vec3 aSpawn;
       attribute vec4 aMotion;   // xyz: unit cone direction, w: authored speed
       attribute vec4 aState;    // x: spawn phase (s), y: life (s), z: size, w: initial rotation
@@ -123,7 +127,11 @@ function regularVertex(p: AmbientParticles) {
   return /* glsl */ `void main() {
         vec4 center = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
         float elapsed = max(uTime - uOffset, 0.0) + uPrewarm;
-        #if DETACHED_BURST
+        #if JOINT_BURST
+          float age = aJointAge;
+          if (age < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+          float effectTime = elapsed;
+        #elif DETACHED_BURST
           ${burstAgeGlsl}
         #elif RATE_CLOCK
           if (uRateClock.x < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
@@ -152,7 +160,7 @@ function regularVertex(p: AmbientParticles) {
           int lod = dist < uLodDistances.x ? 0 : dist < uLodDistances.y ? 1 : dist < uLodDistances.z ? 2 : 3;
           vOpacity *= uLodMask[lod];
         #endif
-        #if !RATE_CLOCK && !DETACHED_BURST
+        #if !RATE_CLOCK && !DETACHED_BURST && !JOINT_BURST
         // The CPU clock already checked both the active window and the slot.
         if (uTime < uOffset || (uStopAt >= 0.0 && uTime >= uStopAt) || (uRepeatCount > 0.0 && elapsed >= uDuration * uRepeatCount)
             || (uAuthoredBirths > 0.5 && (effectTime < aState.x || effectTime - age > uBirthEnd))) vOpacity = 0.0;
@@ -294,7 +302,18 @@ function regularVertex(p: AmbientParticles) {
           float width = length(across);
           if (width > 0.0) across /= width;
           along *= stretch;
-          center.xyz -= across * rotated.x - along * rotated.y;
+          #if JOINT_BURST
+            // WGC 0xb65432: combine both spin axes with the live
+            // stretched frame before applying the pivoted corners.
+            if (width == 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+            vec3 normalAxis = normalize(cross(across, along));
+            vec2 s = aJointSpin.xy, c = aJointSpin.zw;
+            vec3 side = c.y * across - s.y * along;
+            vec3 top = c.x * (s.y * across + c.y * along) - s.x * normalAxis;
+            center.xyz += top * corner.y - side * corner.x;
+          #else
+            center.xyz -= across * rotated.x - along * rotated.y;
+          #endif
           #if RATE_FRESNEL
             // The native cross product retains the stretch length.
             facing = abs(cross(across, along).z);
@@ -370,6 +389,7 @@ export function makeParticleMaterial(
       RATE_FRESNEL: p.fresnel ? 1 : 0,
       RATE_CLOCK: usesRateClock(p) ? 1 : 0,
       DETACHED_BURST: p.detachedBurst ? 1 : 0,
+      JOINT_BURST: 0,
       RATE_FLOW: p.flow ? 1 : 0, RATE_NOISE: p.noise ? 1 : 0,
       FORCE_STEPS: forceStepsBucket,
       STRETCH_VELOCITY: p.stretchVelocity ? 1 : 0,
