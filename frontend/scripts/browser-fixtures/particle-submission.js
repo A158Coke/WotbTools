@@ -107,6 +107,13 @@ export function measureParticleLayers(model, map) {
     const { ambientParticles, wotbNestedRates, wotbDetachedRates } = node.userData
     const groups = (map?.root ?? node).children
     collectMeshLayers(groups, node)
+    const jointRows = node.userData.wotbJointBursts?.layers ?? []
+    const bursts = groups.filter(group => group.name === 'JointBursts').flatMap(group => group.children)
+    if (bursts.length !== jointRows.length || bursts.some(m => !m.material.defines.JOINT_BURST)) {
+      throw new Error('挂点发射层数量或类型不匹配')
+    }
+    counts.expected += jointRows.length
+    for (const mesh of bursts) observeMesh(mesh, counts)
     if (!ambientParticles && wotbNestedRates === undefined && wotbDetachedRates === undefined) return
     const nested = nestedRateCounts(wotbNestedRates)
     counts.expected += nested.expected

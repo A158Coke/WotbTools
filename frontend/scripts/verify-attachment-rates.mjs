@@ -89,7 +89,7 @@ function verifySpeedRegistrations(references, extras, textures) {
 }
 
 // Load the same schema as the renderer from this checkout, never from a candidate.
-let particleSchema, meshSchema, sparseSchema
+let particleSchema, meshSchema, sparseSchema, jointSchema
 async function validator(file) {
   const { runnerImport } = await import('vite')
   const root = fileURLToPath(new URL('../', import.meta.url))
@@ -125,7 +125,7 @@ function rejectMisplacedBursts(extras, scene) {
   const ordinary = [extras.ambientParticles, extras.ambientMeshParticles, extras.ambientSprites,
     extras.wotbSpeedRates?.layers, extras.wotbNestedRates?.layers]
   for (const rows of ordinary) {
-    assert(!rows?.some(row => row?.detachedBurst !== undefined || (row?.mesh !== undefined && row.countVariation !== undefined)),
+    assert(!rows?.some(row => row?.spinYZ !== undefined || row?.detachedBurst !== undefined || (row?.mesh !== undefined && row.countVariation !== undefined)),
       'Mesh or burst outside its envelope')
   }
 }
@@ -160,7 +160,7 @@ function checkSparseClock(json, scene, nodes, joint, uid) {
     && cue.repeats === 1 && Object.keys(cue).length === 2), 'Invalid sparse mesh cues')
 }
 
-function sparseOwners(json, pending) {
+function jointOwners(json, pending) {
   const byScene = new Map()
   if (!pending.size) return byScene
   const claimed = new Set()
@@ -170,12 +170,16 @@ function sparseOwners(json, pending) {
       if (!pending.has(id)) continue
       assert(!claimed.has(id), 'Sparse mesh joint shared across scenes')
       claimed.add(id)
-      const plan = json.nodes[id].extras.wotbSparseMeshes
-      assert(plan?.schema === 1 && typeof plan.jointUid === 'string' && plan.jointUid
-        && Array.isArray(plan.layers) && plan.layers.length > 0 && plan.layers.length <= 16, 'Invalid sparse mesh envelope')
-      checkSparseClock(json, scene, nodes, id, plan.jointUid)
-      if (!byScene.has(scene)) byScene.set(scene, [])
-      byScene.get(scene).push(...plan.layers)
+      const extra = json.nodes[id].extras
+      if (!byScene.has(scene)) byScene.set(scene, { sparse: [], joint: [] })
+      const { sparse, joint } = byScene.get(scene)
+      for (const [plan, rows] of [[extra.wotbSparseMeshes, sparse], [extra.wotbJointBursts, joint]]) {
+        if (plan === undefined) continue
+        assert(plan?.schema === 1 && typeof plan.jointUid === 'string' && plan.jointUid
+          && Array.isArray(plan.layers) && plan.layers.length > 0 && plan.layers.length <= 16, 'Invalid joint envelope')
+        checkSparseClock(json, scene, nodes, id, plan.jointUid)
+        rows.push(...plan.layers)
+      }
     }
   }
   assert.equal(claimed.size, pending.size, 'Unreachable sparse mesh joint')
@@ -185,14 +189,16 @@ function sparseOwners(json, pending) {
 export function verifyRateOwners(json, attachment) {
   const sparse = new Set()
   rejectMisplacedBursts(json.extras, false)
-  assert(json.extras?.wotbSparseMeshes === undefined
+  assert(json.extras?.wotbSparseMeshes === undefined && json.extras?.wotbJointBursts === undefined
+    && json.extras?.wotbPreviewSupport?.particles?.requires_joint_burst_inputs === undefined
     && json.extras?.wotbPreviewSupport?.particles?.requires_sparse_mesh_inputs === undefined, 'Unexpected root sparse mesh')
   for (const [id, node] of (json.nodes ?? []).entries()) {
-    if (node.extras?.wotbSparseMeshes !== undefined) {
+    if (node.extras?.wotbSparseMeshes !== undefined || node.extras?.wotbJointBursts !== undefined) {
       assert(attachment, 'Sparse meshes require an attachment')
       sparse.add(id)
     }
-    assert(node.extras?.wotbPreviewSupport?.particles?.requires_sparse_mesh_inputs === undefined,
+    assert(node.extras?.wotbPreviewSupport?.particles?.requires_sparse_mesh_inputs === undefined
+      && node.extras?.wotbPreviewSupport?.particles?.requires_joint_burst_inputs === undefined,
       'Sparse diagnostics require a scene owner')
     rejectMisplacedBursts(node.extras, false)
     if (attachment) {
@@ -202,11 +208,12 @@ export function verifyRateOwners(json, attachment) {
     }
   }
   for (const scene of json.scenes) {
-    assert(scene.extras?.wotbSparseMeshes === undefined, 'Sparse meshes require a joint')
+    assert(scene.extras?.wotbSparseMeshes === undefined && scene.extras?.wotbJointBursts === undefined, 'Expected a joint')
+    if (!attachment) assert.equal(scene.extras?.wotbPreviewSupport?.particles?.requires_joint_burst_inputs, undefined)
     if (!attachment) assert.equal(scene.extras?.wotbPreviewSupport?.particles?.requires_sparse_mesh_inputs, undefined)
     rejectMisplacedBursts(scene.extras, attachment)
   }
-  return sparseOwners(json, sparse)
+  return jointOwners(json, sparse)
 }
 
 function detachedLayers(references, extras, envelope, diagnostic, label) {
@@ -273,6 +280,11 @@ function checkMeshAccessor(json, bytes, index, width, vertices) {
 function checkMeshResources(row, json, bytes, sparse) {
   const maps = [[row.texture, 10497], [row.mask.texture, sparse ? 33071 : 10497]]
   if (!sparse) maps.push([row.vertexAnimation.texture, 10497])
+  checkAtlasResources(maps, json, bytes)
+  checkTriangleMesh(row, json, bytes)
+}
+
+function checkAtlasResources(maps, json, bytes) {
   for (const [index, wrap] of maps) {
     const texture = referenced(json.textures, index, 'particle mesh texture')
     const sampler = referenced(json.samplers, texture.sampler, 'particle mesh sampler')
@@ -284,6 +296,9 @@ function checkMeshResources(row, json, bytes, sparse) {
     assert(view.buffer === 0 && Number.isSafeInteger(start) && start >= 0 && Number.isSafeInteger(view.byteLength)
       && view.byteLength > 0 && start + view.byteLength <= bytes.byteLength, 'Truncated particle mesh image')
   }
+}
+
+function checkTriangleMesh(row, json, bytes) {
   const { primitives } = referenced(json.meshes, row.mesh, 'particle mesh')
   assert(Array.isArray(primitives) && primitives.length === 1 && (primitives[0].mode === undefined || primitives[0].mode === 4),
     'Expected one particle triangle mesh')
@@ -295,9 +310,33 @@ function checkMeshResources(row, json, bytes, sparse) {
   checkMeshAccessor(json, bytes, indices, 1, vertices)
 }
 
+async function verifyJointLayers(references, extras, json, resources, sparse, joint) {
+  const support = extras?.wotbPreviewSupport
+  const jointCount = support?.particles?.requires_joint_burst_inputs
+  if (joint.length) {
+    assert(support?.partial === true && jointCount === joint.length, 'Missing joint burst evidence gap')
+    checkMeshMounts(references, extras, 'joint burst')
+    const { validJointBurst } = await (jointSchema ??= validator('../src/scene/playback/jointBursts.ts'))
+    for (const row of joint) {
+      assert(validJointBurst(row), 'Invalid joint burst')
+      checkAtlasResources([[row.texture, 33071]], json, resources[GLB_BUFFER])
+    }
+  } else assert.equal(jointCount, undefined, 'Missing joint bursts')
+  const sparseCount = support?.particles?.requires_sparse_mesh_inputs
+  if (sparse.length) {
+    assert(support?.partial === true && sparseCount === sparse.length, 'Missing sparse mesh evidence gap')
+    checkMeshMounts(references, extras, 'sparse mesh')
+    const { validSparseMesh } = await (sparseSchema ??= validator('../src/scene/tankViewer/sparseMesh.ts'))
+    for (const row of sparse) {
+      assert(validSparseMesh(row), 'Unsupported sparse mesh layer')
+      checkMeshResources(row, json, resources[GLB_BUFFER], true)
+    }
+  } else assert.equal(sparseCount, undefined, 'Missing sparse mesh envelope')
+}
+
 // A deterministic preview cannot certify the original direction table,
 // allocation order or moving host. Every mount must report those gaps.
-export async function verifyRateRegistrations(references, extras, json, resources, sparse = []) {
+export async function verifyRateRegistrations(references, extras, json, resources, { sparse = [], joint = [] } = {}) {
   verifySpeedRegistrations(references, extras, json.textures)
   const points = (extras?.ambientParticles ?? []).filter(row => row?.pointGravity !== undefined)
   const support = extras?.wotbPreviewSupport
@@ -318,16 +357,7 @@ export async function verifyRateRegistrations(references, extras, json, resource
       checkMeshResources(row, json, resources[GLB_BUFFER], false)
     }
   }
-  const sparseCount = support?.particles?.requires_sparse_mesh_inputs
-  if (sparse.length) {
-    assert(support?.partial === true && sparseCount === sparse.length, 'Missing sparse mesh evidence gap')
-    checkMeshMounts(references, extras, 'sparse mesh')
-    const { validSparseMesh } = await (sparseSchema ??= validator('../src/scene/tankViewer/sparseMesh.ts'))
-    for (const row of sparse) {
-      assert(validSparseMesh(row), 'Unsupported sparse mesh layer')
-      checkMeshResources(row, json, resources[GLB_BUFFER], true)
-    }
-  } else assert.equal(sparseCount, undefined, 'Missing sparse mesh envelope')
+  await verifyJointLayers(references, extras, json, resources, sparse, joint)
   if (!points.length && !bursts.length) return
   const { particlesEntry: valid } = await (particleSchema ??= validator('../src/scene/playback/ambientParticleSchema.ts'))
   for (const row of points) {

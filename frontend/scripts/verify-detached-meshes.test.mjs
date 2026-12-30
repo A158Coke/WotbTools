@@ -1,3 +1,4 @@
+import { jointLayer } from './browser-fixtures/attachment-joint-burst.js'
 import { GLB_BUFFER } from '@gltf-transform/core'
 import * as THREE from 'three'
 import { expect, it } from 'vitest'
@@ -199,6 +200,30 @@ it('binds sparse meshes to the exact joint, active clip, ordered cues and declar
     const candidate = sparseFixture()
     change(candidate)
     await expect(candidate.run()).rejects.toThrow()
+  }
+})
+
+it('keeps pivoted joint bursts tied to the exact skin, frame, schedule and diagnostics', async () => {
+  function make() {
+    const f = sparseFixture()
+    const row = { ...jointLayer(), texture: 1 }
+    const joint = { schema: 1, jointUid: 'marker', layers: [row] }
+    f.json.nodes[2].extras.wotbJointBursts = joint
+    f.support.particles.requires_joint_burst_inputs = 1
+    return { ...f, row, joint }
+  }
+  await make().run()
+  for (const change of [
+    f => { f.joint.jointUid = 'other' }, f => { f.joint.schema = 0 }, f => { f.joint.layers = [] },
+    f => { f.joint.layers = Array(17).fill(f.row); f.support.particles.requires_joint_burst_inputs = 17 },
+    f => { f.extras.wotbJointBursts = f.joint }, f => { f.extras.ambientParticles = [f.row] },
+    f => { delete f.support.particles.requires_joint_burst_inputs }, f => { f.row.texture = 0 },
+    f => { delete f.json.nodes[2].extras.wotbJointBursts }, f => { f.row.spinYZ = [1] },
+    f => { f.json.nodes[0].extras = { wotbJointBursts: f.joint } },
+  ]) {
+    const f = make()
+    change(f)
+    await expect(f.run()).rejects.toThrow()
   }
 })
 

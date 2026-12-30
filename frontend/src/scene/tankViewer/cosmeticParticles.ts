@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { bindGarageParticleFog, type GarageParticleFog } from './garageParticleFog.js'
+import { buildJointBursts } from '../playback/jointBursts.js'
 import { buildAmbientParticles } from '../playback/ambientParticles.js'
 import { applyMapEffects } from '../playback/mapEffectClock.js'
 import { nestedRateCounts } from '../playback/ambientParticleSchema.js'
@@ -40,22 +41,24 @@ export async function setupParticleEffects(
   const targets: THREE.Object3D[] = []
   model.traverse(node => {
     const data = node.userData
-    if (data.wotbSparseMeshes !== undefined || data.wotbDetachedMeshes !== undefined || data.wotbDetachedRates !== undefined
+    if (data.wotbJointBursts !== undefined || data.wotbSparseMeshes !== undefined || data.wotbDetachedMeshes !== undefined || data.wotbDetachedRates !== undefined
         || data.wotbSpeedRates !== undefined || data.wotbPathStripes !== undefined || data.wotbNestedRates !== undefined || data.ambientParticles !== undefined
         || data.ambientSprites !== undefined || data.ambientMeshParticles !== undefined || data.attachmentStripes !== undefined) targets.push(node)
   })
   const layers = await Promise.all(targets.map(async target => {
     const sparse = target.userData.wotbSparseMeshes
     const allowSparse = !mapParticles && sparseJoint(model, target, parser)
-    const [particles, sprites, meshes, ribbons] = await Promise.all([
+    const joint = target.userData.wotbJointBursts
+    const [particles, sprites, meshes, ribbons, bursts] = await Promise.all([
       buildAmbientParticles({ scene: target, parser }, null, {
         mapParticles, allowDetached: target === model, speedHistory: target === model && speedKmh !== undefined ? [[0, speedKmh]] : undefined,
       }),
       buildAmbientSprites({ scene: target, parser }),
       buildAttachmentMeshParticles({ scene: target, parser }, undefined, { allowSparse, allowDetached: target === model && !mapParticles }),
       buildAttachmentParticleStripes({ scene: target, parser, root: model }),
+      buildJointBursts(target, parser, !mapParticles && !!joint && sparseJoint(model, target, parser, joint)),
     ])
-    const built = [particles, sprites, meshes, ribbons].filter(effect => effect.materials.length)
+    const built = [particles, sprites, meshes, ribbons, bursts].filter(effect => effect.materials.length)
     for (const effect of built) {
       // The aim picker traverses the visual model as well as armor. Particle
       // quads and meshes exist even between births and move in the shader.
@@ -66,7 +69,7 @@ export async function setupParticleEffects(
     const { ambientParticles, ambientSprites, ambientMeshParticles, wotbNestedRates } = target.userData
     const speed = target.userData.wotbSpeedRates, detached = target.userData.wotbDetachedRates
     const detachedMeshes = target.userData.wotbDetachedMeshes
-    const partial = ribbons.partial || missingNestedRates(target, particles.group)
+    const partial = bursts.partial || ribbons.partial || missingNestedRates(target, particles.group)
       || (sparse !== undefined && (!allowSparse || sparse?.schema !== 1 || !Array.isArray(sparse.layers)
         || !sparse.layers.length || sparse.layers.length > 16))
       || (detachedMeshes !== undefined && (detachedMeshes?.schema !== 1 || !Array.isArray(detachedMeshes.layers)

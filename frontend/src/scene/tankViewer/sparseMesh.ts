@@ -89,8 +89,8 @@ export function validSparseMesh(value: unknown): value is SparseMesh {
     && rigid(p.matrix) && validTiming(p) && validAppearance(p)
 }
 
-export function sparseJoint(model: THREE.Object3D, target: THREE.Object3D, parser: GLTF['parser']) {
-  const plan = target.userData.wotbSparseMeshes
+export function sparseJoint(model: THREE.Object3D, target: THREE.Object3D, parser: GLTF['parser'],
+  plan = target.userData.wotbSparseMeshes) {
   if (!plan || !(target instanceof THREE.Bone) || target === model) return false
   const data = model.userData
   if ([data.gunEffectEnd, data.wotbAttachmentRelayPeriod, data.wotbAttachmentParticleLoop, data.wotbAttachmentHideAt]
@@ -99,8 +99,10 @@ export function sparseJoint(model: THREE.Object3D, target: THREE.Object3D, parse
   // Its node extras still reference the original envelope in that case.
   const nodes = parser.json?.nodes, skins = parser.json?.skins
   if (!Array.isArray(nodes) || !Array.isArray(skins)) return false
-  const index = parser.associations?.get(target)?.nodes ?? nodes.findIndex(n => n.extras?.wotbSparseMeshes === plan)
-  if (!Number.isSafeInteger(index) || index < 0 || nodes[index]?.extras?.wotbSparseMeshes !== plan) return false
+  const index = parser.associations?.get(target)?.nodes ?? nodes.findIndex(n => n.extras?.wotbSparseMeshes === plan || n.extras?.wotbJointBursts === plan)
+  const extrasAtNode = nodes[index]?.extras
+  if (!Number.isSafeInteger(index) || index < 0
+      || (extrasAtNode?.wotbSparseMeshes !== plan && extrasAtNode?.wotbJointBursts !== plan)) return false
   const owners = skins.filter(s => Array.isArray(s.joints) && s.joints.includes(index))
   if (owners.length !== 1) return false
   const { joints, extras } = owners[0], i = joints.indexOf(index)
