@@ -64,9 +64,13 @@ function hosts(fault) {
     live.add(bone)
     peak = Math.max(peak, live.size)
     return {
-      select: async () => ({}),
+      async select() {
+        if (peer && fault === 'load') peer.position.z = 1
+        return {}
+      },
       getVisualModel: () => model,
       show(time) {
+        if (peer && fault === 'load') peer.position.z = 0
         model.visible = deps.paintAllowed()
         bone.position.set(time + (time >= 1 ? deps.getTurretDeg() : 0), 0, 0)
         if (peer && fault === 'seek') peer.position.z = time === 1.1 ? 1 : 0
@@ -91,11 +95,11 @@ it('keeps each release live through the other release’s load, seeks and dispos
   const { run, live, peak } = hosts()
   const pair = await run()
   expect(peak()).toBe(2)
-  for (const result of [pair.previous, pair.candidate]) expect(result.isolationChecks).toBeGreaterThan(1)
+  for (const result of [pair.previous, pair.candidate]) expect(result.isolationChecks).toBe(7)
   expect(live.size).toBe(0)
 })
 
-it.each(['seek', 'shared', 'dispose', 'resume', 'replace', 'detach'])('detects cross-release interference on %s', async fault => {
+it.each(['load', 'seek', 'shared', 'dispose', 'resume', 'replace', 'detach'])('detects cross-release interference on %s', async fault => {
   const { run, live } = hosts(fault)
   await expect(run()).rejects.toThrow(/isolation/i)
   expect(live.size).toBe(0)

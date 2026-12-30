@@ -64,6 +64,8 @@ async function observe({ tank, state, key, input }, { channels, ...preview }, tu
   try {
     const paint = { key, names: {}, kind: [], presets: { [tank]: { preview } } }
     const result = await host.select({ tankId: tank, paint, paintState: state, attachment: null, garage: null })
+    // The first show can undo a write made while the peer was loading.
+    hooks.onLoad?.()
     if (result.paint === 'error') throw new Error('Camouflage load failed ' + preview.file)
     show(input.start)
     const model = host.getVisualModel()
@@ -125,6 +127,7 @@ async function measure(sample, side, peer, baseline) {
     async atReveal(check) {
       // The peer runs on its own clock, without the paused host's turret turn.
       const other = await observe(sample, sample[peer], false, false, {
+        onLoad: check,
         onStep() {
           check()
           isolationChecks++
