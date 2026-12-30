@@ -146,9 +146,21 @@ Linux x86-64 运行环境使用官方 v2.4.0 的 `mcp-grafana_Linux_x86_64.tar.g
 
 手动运行生产部署脚本时，在宿主准备 Python 3，暂存与该次发布同版的 `deploy/record-running-deployment.py`。TX 的 `deploy/tx/` 和 Yecao 的 Compose 输入均按原发布目录结构暂存。Business API 传入已核验的 `TX_BUSINESS_API_IMAGE_REF`，AI 传入构建流程冻结的 `WOTB_AI_DEPLOY_DIGEST`，两者均使用同次发布的 `WOTB_DEPLOY_CONFIG_SHA`。
 
+### AI 调查报告看板
+
+在 Grafana 打开 [AI 调查报告](https://monitor.wotbtools.com/d/wotbtools-ai-investigations/ai)，默认显示北京时间最近 24 小时。先看最近巡检和回执数，再在异常记录中按服务、状态、类型筛选。表格每行是一次**进入**状态的历史记录，级别表示正式触发时的严重程度。规则每 15 秒评估一次，按相同告警标签与前 15 秒对比，不将连续样本累计成多次异常。已在所选范围开始前进入的状态不重复计数。历史断档后重新出现可能计为一次新进入，不能用它推断故障次数或持续时长。
+
+- 待确认（pending）只从 Prometheus 读取，不会触发 AI。持续满足条件后进入正式告警（firing）。五分钟巡检、冷却、轮转与短时恢复都会影响实际调查数。
+- 调查报告按告警计数，AI 成功调用按通过校验的批次计数。模型未返回时仍可阅读规则建议。若调查报告数为 0，详情区的 No data 表示该范围没有调查。若最近巡检也无数据或明显过期，先排查数据链。巡检异常区也包含手动试跑。
+- 报告仅展示规则、阈值、数值、证据缺口提示、模型结论与人工建议。原始记录仍留在独立 journal。受信任的汇总程序仅向 Loki 普通流写入白名单字段，使用固定标签 `{job="wotb-health",component="investigations"}`。只有原始调查进程持有 Grafana 和 OpenAI 凭据。
+
+**安装与排查。** 从同版 `deploy/observability/production-health/` 将 `publish_reports.py` 放入已有的 `/opt/wotb-health/`，复用 `health_contract.py`。将 `wotb-health-report.service`、`wotb-health-report.timer` 装入 `/etc/systemd/system/`。摘要服务通过只读挂载读取独立日志，隐藏其他系统日志和凭据，不改调查服务的网络边界。若本机 Docker DNAT 需要，核对 Loki 端口与容器地址，仅在 `wotb-health-report.service.d/loki.conf` 的 `[Service]` 下补充对应的单个 `IPAddressAllow=<Loki IPv4>/32`。重建 Loki 后重新核验地址。禁止放行整个容器网段。
+
+执行 `systemctl daemon-reload`、`systemctl start wotb-health-report.service`，确认实际写入和数据源可读后执行 `systemctl enable --now wotb-health-report.timer`。每轮巡检后约 75 秒同步一次，首次读取近 7 天内仍留存的巡检记录。仅在 Loki 返回 204 后推进 `/var/lib/wotb-health-report/last-us`。重复同步保持同一时间戳。超过 10 分钟未更新时，分别检查两个定时器、`journalctl -u wotb-health-report.service`、Loki 就绪与网络地址。停用该同步单元不影响原调查任务。回退看板时移除新增声明，走正常 OpenTofu 发布，不删除日志或监控卷。
+
 **演练与灰度。** 在隔离 Linux 主机运行 `bash deploy/test-production-health.sh`，检查双哨兵和两轮触发、持续、恢复的调用轨迹。CI 中的部署身份测试独立核对运行镜像与管理指标。首次启用前由 DSH owner 在保留窗口内回放候选规则，记录同口径分母、触发时段和误报，在受控端比对当前服务实例与报告。保留 UTC、规则与任务提交、MCP 版本及脱敏结果。确认同一调查身份能看到普通哨兵且看不到独立控制身份已确认存在的安全哨兵。确认后开启调度；公开回执只放脱敏汇总。生产 DSH 的实际绑定、灰度日期和运行证据由该环境 owner 登记。
 
-**回滚。** 停止 DSH 周期任务并撤销专用令牌。规则或挂载异常时由 observability 发布流程恢复上一版，重新检查七个抓取 job、六个看板与 Loki 留存。版本记录异常时停止投影并按未知处理，保留审计记录。
+**回滚。** 停止 DSH 周期任务并撤销专用令牌。规则或挂载异常时由 observability 发布流程恢复上一版，重新检查七个抓取 job、七个看板与 Loki 留存。版本记录异常时停止投影并按未知处理，保留审计记录。
 
 ## 校验脚本契约与 gate 分层（canonical 摘要）
 

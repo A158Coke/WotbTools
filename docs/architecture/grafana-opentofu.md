@@ -4,8 +4,9 @@
 
 ## 当前受管清单
 
-本 root 声明 6 个受管 dashboard 资源：
+本 root 声明 7 个受管 dashboard 资源：
 
+- `wotbtools_ai_investigations`（UID：`wotbtools-ai-investigations`）
 - `wotbtools_engineering_overview`（UID：`wotbtools-engineering-overview`）
 - `wotbtools_active_users`（UID：`wotbtools-active-users`）
 - `wotbtools_feature_usage`（UID：`wotbtools-feature-usage`）
@@ -24,7 +25,7 @@
 ## 验证与应用流程
 
 - **PR 验证**：不访问生产凭据或生产 state，在 GitHub-hosted runner 上运行 `tofu fmt`、`tofu init -backend=false`、`tofu validate`、本地 plan 策略 fixture、Grafana 运行时冒烟测试与可观测性数据链测试。
-- **生产应用（`.github/workflows/observability.yml`）**：在 Yecao 宿主锁（`/opt/wotb/.deploy.lock`）保护下本地生成 saved plan、执行 `validate-plan.sh` 校验、先调用 `deploy/tofu-local-state-backup.sh yecao` 备份 root-only 本地 state、apply 精确保存的 plan、要求第二次 plan 完全无变更（no-op）；随后校验 Grafana `/api/health`（`.database == "ok"`）、确认全部 6 个当前受管 UID 均存在，并断言 6 个退役 UID 均返回 HTTP `404`。严禁提交本地 state 或在日志中打印凭据。
+- **生产应用（`.github/workflows/observability.yml`）**：在 Yecao 宿主锁（`/opt/wotb/.deploy.lock`）保护下本地生成 saved plan、执行 `validate-plan.sh` 校验、先调用 `deploy/tofu-local-state-backup.sh yecao` 备份 root-only 本地 state、apply 精确保存的 plan、要求第二次 plan 完全无变更（no-op）；随后校验 Grafana `/api/health`（`.database == "ok"`）、核对原有 6 个受管 UID（另在验收时确认新增的 AI 调查报告 UID 及其实时查询），并断言 6 个退役 UID 均返回 HTTP `404`。严禁提交本地 state 或在日志中打印凭据。
 
 Grafana API 访问仅通过运行时注入的 `GRAFANA_PAT` 凭据（`TF_VAR_grafana_auth`）完成。本 root 不管理告警规则、contact points、teams、Keycloak、Alloy 或 Loki，datasource 保持只读文件 provisioning。公网 UI 地址为 `https://monitor.wotbtools.com`，但生产 OpenTofu provider 直接连接 Yecao 本地 WireGuard 绑定 `http://10.20.0.2:3000`，不依赖公网 DNS 或 Caddy 证书链。
 
