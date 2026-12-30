@@ -5,6 +5,7 @@ import { buildAmbientParticles } from '../playback/ambientParticles.js'
 import { applyMapEffects } from '../playback/mapEffectClock.js'
 import { nestedRateCounts } from '../playback/ambientParticleSchema.js'
 import { buildAmbientSprites } from '../playback/ambientSprites.js'
+import { sparseJoint } from './sparseMesh.js'
 import { buildAttachmentMeshParticles } from './attachmentMeshParticles.js'
 import { buildAttachmentParticleStripes } from './attachmentParticleStripes.js'
 
@@ -39,17 +40,19 @@ export async function setupParticleEffects(
   const targets: THREE.Object3D[] = []
   model.traverse(node => {
     const data = node.userData
-    if (data.wotbDetachedMeshes !== undefined || data.wotbDetachedRates !== undefined
+    if (data.wotbSparseMeshes !== undefined || data.wotbDetachedMeshes !== undefined || data.wotbDetachedRates !== undefined
         || data.wotbSpeedRates !== undefined || data.wotbPathStripes !== undefined || data.wotbNestedRates !== undefined || data.ambientParticles !== undefined
         || data.ambientSprites !== undefined || data.ambientMeshParticles !== undefined || data.attachmentStripes !== undefined) targets.push(node)
   })
   const layers = await Promise.all(targets.map(async target => {
+    const sparse = target.userData.wotbSparseMeshes
+    const allowSparse = !mapParticles && sparseJoint(model, target, parser)
     const [particles, sprites, meshes, ribbons] = await Promise.all([
       buildAmbientParticles({ scene: target, parser }, null, {
         mapParticles, allowDetached: target === model, speedHistory: target === model && speedKmh !== undefined ? [[0, speedKmh]] : undefined,
       }),
       buildAmbientSprites({ scene: target, parser }),
-      buildAttachmentMeshParticles({ scene: target, parser }, undefined, { allowDetached: target === model && !mapParticles }),
+      buildAttachmentMeshParticles({ scene: target, parser }, undefined, { allowSparse, allowDetached: target === model && !mapParticles }),
       buildAttachmentParticleStripes({ scene: target, parser, root: model }),
     ])
     const built = [particles, sprites, meshes, ribbons].filter(effect => effect.materials.length)
@@ -64,6 +67,8 @@ export async function setupParticleEffects(
     const speed = target.userData.wotbSpeedRates, detached = target.userData.wotbDetachedRates
     const detachedMeshes = target.userData.wotbDetachedMeshes
     const partial = ribbons.partial || missingNestedRates(target, particles.group)
+      || (sparse !== undefined && (!allowSparse || sparse?.schema !== 1 || !Array.isArray(sparse.layers)
+        || !sparse.layers.length || sparse.layers.length > 16))
       || (detachedMeshes !== undefined && (detachedMeshes?.schema !== 1 || !Array.isArray(detachedMeshes.layers)
         || !detachedMeshes.layers.length || detachedMeshes.layers.length > 16 || target !== model || mapParticles))
       || (detached !== undefined && (target !== model || mapParticles || detached?.schema !== 1
@@ -73,7 +78,8 @@ export async function setupParticleEffects(
       || expectedRows(ambientParticles) + expectedRows(wotbNestedRates?.layers) + expectedRows(speed?.layers)
         + expectedRows(detached?.layers) !== (particles.builtEntries ?? 0)
       || expectedRows(ambientSprites) !== sprites.materials.length
-      || expectedRows(ambientMeshParticles) + expectedRows(detachedMeshes?.layers) !== (meshes.builtEntries ?? 0)
+      || expectedRows(ambientMeshParticles) + expectedRows(detachedMeshes?.layers)
+        + expectedRows(sparse?.layers) !== (meshes.builtEntries ?? 0)
     return { built, stripes: ribbons.stripes, partial }
   }))
   const active = layers.flatMap(layer => layer.built)

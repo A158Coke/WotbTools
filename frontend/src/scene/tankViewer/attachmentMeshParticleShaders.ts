@@ -7,7 +7,7 @@ export const attachmentMeshParticleVertex = () => `
 
       uniform vec3 uLodDistances;
       uniform vec3 uMotionDisplacement;
-      #if MESH_DETACHED_BURST
+      #if MESH_DETACHED_BURST || MESH_SPARSE
         uniform vec3 uMeshTimeline;
       #endif
       uniform mat3 uMotionBasis;
@@ -31,7 +31,7 @@ export const attachmentMeshParticleVertex = () => `
       #include <logdepthbuf_pars_vertex>
       ${softParticleDistance}
       void main() {
-        #if MESH_DETACHED_BURST
+        #if MESH_DETACHED_BURST || MESH_SPARSE
           if (uMeshTimeline.x < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
         #endif
         vAtlasUv = uv;
@@ -134,6 +134,9 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
         uniform sampler2D uMask;
         uniform vec4 uMaskRects[MASK_FRAMES];
       #endif
+      #if MESH_SPARSE
+        uniform float uSparseOpacity;
+      #endif
       uniform vec3 uColor;
       uniform vec4 uTiming;
       ${singlePulseShader}
@@ -171,7 +174,7 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
       void main() {
         float elapsed = uTime - uOffset + uPrewarm;
         if (vLodActive < 0.5) discard;
-        #if !SINGLE_LOOP && !MESH_DETACHED_BURST
+        #if !SINGLE_LOOP && !MESH_DETACHED_BURST && !MESH_SPARSE
           if (uTime < uOffset || (uStopAt >= 0.0 && uTime >= uStopAt) || (uRepeatCount > 0.0 && elapsed >= uDuration * uRepeatCount)) discard;
         #endif
         #if PLAY_ONCE
@@ -277,7 +280,11 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
             }
           #endif
         #endif
-        float opacity = segmentedAlpha(age / particleLife);
+        #if MESH_SPARSE
+          float opacity = uSparseOpacity;
+        #else
+          float opacity = segmentedAlpha(age / particleLife);
+        #endif
         vec4 color = sprite * vec4(uColor, clamp(opacity, 0.0, 1.0));
         #if MESH_VERTEX_COLOR
           #if MESH_VERTEX_ANIMATION_MASK
