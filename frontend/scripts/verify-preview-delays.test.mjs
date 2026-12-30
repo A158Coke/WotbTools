@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest'
+import { GLB_BUFFER } from '@gltf-transform/core'
+import { motionPoseSamples } from './verify-motion-cues.mjs'
 import { Bone, Group, Skeleton, SkinnedMesh } from 'three'
 import { modelJoints, jointAddress } from './browser-fixtures/preview-joints.js'
 import { verifyPreviewDelays } from './verify-preview-delays.mjs'
@@ -36,6 +38,56 @@ function sample() {
   }
   return { raw, registration, scene, json, schedule, run: () => verifyPreviewDelays(json, scene, registration, read) }
 }
+
+function movingScene() {
+  const input = sample()
+  const { json } = input
+  const bytes = new Float32Array([0, 2, 1, 0, 0, 5, 0, 0])
+  json.bufferViews = [{ buffer: 0, byteLength: 8 }, { buffer: 0, byteOffset: 8, byteLength: 24 }]
+  json.accessors = ['SCALAR', 'VEC3'].map((type, bufferView) => ({ type, bufferView, count: 2, componentType: 5126 }))
+  json.skins = json.animations.map((clip, i) => {
+    const node = json.nodes.push({ name: 'same' }) - 1
+    clip.extras.wotbMotionClock = { duration: 2, playbackRate: 1, rewindOnFinish: false }
+    clip.channels = [{ sampler: 0, target: { node, path: 'translation' } }]
+    clip.samplers = [{ input: 0, output: 1 }]
+    return { joints: [node] }
+  })
+  return { ...input, doc: { json, resources: { [GLB_BUFFER]: new Uint8Array(bytes.buffer) } } }
+}
+
+it('samples the zero-variation sibling on every loop and preserves legacy behavior', () => {
+  const { run, doc, scene } = movingScene()
+  run()
+  const poses = motionPoseSamples(doc, scene)
+  const values = poses.flatMap(({ at, expected }) => expected
+    .filter(([key]) => key === jointAddress(2, 0)).map(([, , v]) => [at, v[0]]))
+  expect(values).toHaveLength(9)
+  for (const [at, x] of [...values, ...values.slice().reverse()]) expect(x).toBeCloseTo(1 + 2 * (at % 2), 6)
+  expect(values.filter(([, x]) => x === 3).map(([at]) => at)).toEqual([1, 3, 7])
+  expect(poses).toHaveLength(29)
+  for (const clip of doc.json.animations) delete clip.extras.wotbPreviewDelay
+  delete scene.extras.wotbPreviewSupport.requiresDelayInputs
+  expect(motionPoseSamples(doc, scene)).toEqual([])
+})
+
+it('addresses both fixed siblings even if their clip is shared', () => {
+  const { json, doc, scene, raw, run } = movingScene()
+  const fixed = json.animations[2]
+  const sibling = structuredClone(raw['#hierarchy'][2])
+  sibling.id = 8
+  raw['#hierarchy'].push(sibling)
+  scene.nodes.push(json.nodes.push({ mesh: 3, skin: 3 }) - 1)
+  const node = json.nodes.push({ name: 'same' }) - 1
+  json.skins.push({ joints: [node] })
+  fixed.channels.push({ sampler: 0, target: { node, path: 'translation' } })
+  Object.assign(fixed.extras.wotbMotionBinding, { owners: 2, skins: [2, 3] })
+  run()
+  const shared = motionPoseSamples(doc, scene).filter(pose => pose.expected.length === 2)
+  expect(shared).toHaveLength(9)
+  for (const pose of shared) expect(pose.expected.map(([key]) => key)).toEqual(['@skin:2/0', '@skin:3/0'])
+  json.skins[3].joints = [json.skins[2].joints[0]]
+  expect(() => motionPoseSamples(doc, scene)).toThrow('Ambiguous delay joint')
+})
 
 it('verifies source ownership even with equal start times and repeated names', () => {
   sample().run()

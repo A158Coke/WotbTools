@@ -53,10 +53,11 @@ export function verifyPreviewDelays(json, scene, registrations, read) {
     const bound = clips.filter(c => c.extras?.wotbMotionBinding?.skins?.includes(skin))
     assert.equal(bound.length, 1)
     const [clip] = bound, binding = clip.extras.wotbMotionBinding
+    assert(binding.schema === 2 && binding.skins.length === binding.owners && !binding.unboundOwners)
     const draw = fraction(owner), input = clip.extras.wotbPreviewDelay
     if (variation > 0) {
       expected++
-      assert(binding.schema === 2 && binding.owners === 1 && binding.skins.length === 1 && !binding.unboundOwners)
+      assert.equal(binding.owners, 1)
       assert.deepEqual(input, { schema: 1, owner, skin, delay, variation, previewFraction: draw })
     } else assert.equal(input, undefined)
     const at = Math.fround(delay + Math.fround(draw * variation))

@@ -163,6 +163,25 @@ function sampleExchange(poses, cues, channels, clock) {
   }
 }
 
+// A fixed-start sibling has no per-clip delay metadata. Resolve every
+// channel through its own skin, including clips shared by fixed siblings.
+function delayAddresses({ nodes, skins }, scene, clip) {
+  const targets = new Map()
+  for (const skin of clip.extras.wotbMotionBinding.skins) {
+    const roots = scene.nodes.flatMap((id, index) => [id, ...(nodes[id].children ?? [])]
+      .some(child => nodes[child].skin === skin && nodes[child].mesh !== undefined) ? [index] : [])
+    assert.equal(roots.length, 1, 'Missing or ambiguous delay root')
+    skins[skin].joints.forEach((node, i) => {
+      assert(!targets.has(node), 'Ambiguous delay joint')
+      targets.set(node, jointAddress(roots[0], i))
+    })
+  }
+  return clip.channels.map(({ target }) => {
+    assert(targets.has(target.node), 'Unbound delay channel')
+    return targets.get(target.node)
+  })
+}
+
 export function motionPoseSamples(doc, scene, record) {
   const extras = scene.extras
   const schedule = extras?.wotbAttachmentMotion
@@ -182,17 +201,11 @@ export function motionPoseSamples(doc, scene, record) {
     const period = extras?.wotbAttachmentRelayPeriod
     addTurretPoses(poses, driven, driver, clip, channels, cues, period, record)
     if (period) appendRelayPoses(poses, period, cues[0], clip.extras.wotbMotionClock, channels)
-    if (clip.extras?.wotbPreviewDelay) {
+    if (extras?.wotbPreviewSupport?.requiresDelayInputs) {
+      assert(cues?.length === 1 && cues[0].repeats === -1 && !restart && !period, 'Invalid delay schedule')
       const start = cues[0].at, span = duration / playbackRate
-      const { skin } = clip.extras.wotbPreviewDelay
-      const { nodes, skins } = doc.json
-      const root = scene.nodes.findIndex(id => [id, ...(nodes[id].children ?? [])].some(child => nodes[child].skin === skin))
-      assert(root >= 0)
-      const keys = clip.channels.map(({ target }) => {
-        const i = skins[skin].joints.indexOf(target.node)
-        assert(i >= 0)
-        return jointAddress(root, i)
-      })
+      const { nodes } = doc.json
+      const keys = delayAddresses(doc.json, scene, clip)
       const scoped = channels.map((sample, i) => t => {
         const [, property, value] = sample(t)
         return [keys[i], property, value]
