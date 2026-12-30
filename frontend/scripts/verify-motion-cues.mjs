@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { jointAddress } from './browser-fixtures/preview-joints.js'
 import { GLB_BUFFER } from '@gltf-transform/core'
 import { Quaternion } from 'three'
 
@@ -162,6 +163,25 @@ function sampleExchange(poses, cues, channels, clock) {
   }
 }
 
+// A fixed-start sibling has no per-clip delay metadata. Resolve every
+// channel through its own skin, including clips shared by fixed siblings.
+function delayAddresses({ nodes, skins }, scene, clip) {
+  const targets = new Map()
+  for (const skin of clip.extras.wotbMotionBinding.skins) {
+    const roots = scene.nodes.flatMap((id, index) => [id, ...(nodes[id].children ?? [])]
+      .some(child => nodes[child].skin === skin && nodes[child].mesh !== undefined) ? [index] : [])
+    assert.equal(roots.length, 1, 'Missing or ambiguous delay root')
+    skins[skin].joints.forEach((node, i) => {
+      assert(!targets.has(node), 'Ambiguous delay joint')
+      targets.set(node, jointAddress(roots[0], i))
+    })
+  }
+  return clip.channels.map(({ target }) => {
+    assert(targets.has(target.node), 'Unbound delay channel')
+    return targets.get(target.node)
+  })
+}
+
 export function motionPoseSamples(doc, scene, record) {
   const extras = scene.extras
   const schedule = extras?.wotbAttachmentMotion
@@ -181,6 +201,24 @@ export function motionPoseSamples(doc, scene, record) {
     const period = extras?.wotbAttachmentRelayPeriod
     addTurretPoses(poses, driven, driver, clip, channels, cues, period, record)
     if (period) appendRelayPoses(poses, period, cues[0], clip.extras.wotbMotionClock, channels)
+    if (extras?.wotbPreviewSupport?.requiresDelayInputs) {
+      assert(cues?.length === 1 && cues[0].repeats === -1 && !restart && !period, 'Invalid delay schedule')
+      const start = cues[0].at, span = duration / playbackRate
+      const { nodes } = doc.json
+      const keys = delayAddresses(doc.json, scene, clip)
+      const scoped = channels.map((sample, i) => t => {
+        const [, property, value] = sample(t)
+        return [keys[i], property, value]
+      })
+      const bind = clip.channels.map(({ target }, i) => {
+        const node = doc.json.nodes[target.node]
+        const defaults = { translation: [0, 0, 0], scale: [1, 1, 1], rotation: [0, 0, 0, 1] }
+        const prop = { translation: 'position', rotation: 'quaternion', scale: 'scale' }[target.path]
+        return [keys[i], prop, node[target.path] ?? defaults[target.path]]
+      })
+      if (start > 0) poses.push({ at: start / 2, expected: bind })
+      for (const cycle of [0, 1, 3]) appendInterval(poses, scoped, start + cycle * span, span, 0, playbackRate)
+    }
     if (cues) {
       // The presence of a returning idle does not change unrelated timelines.
       if (exchange && !period && !restart) sampleExchange(poses, cues, channels, clip.extras.wotbMotionClock)
