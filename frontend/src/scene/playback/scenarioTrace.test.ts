@@ -1,4 +1,6 @@
 import { expect, it, vi } from 'vitest'
+import * as THREE from 'three'
+import { turretMotion } from '../tankViewer/turretMotion.js'
 import { createScenarioTrace } from './scenarioTrace.js'
 import { attachmentVariants } from '../tankViewer/appearance.js'
 
@@ -121,4 +123,146 @@ it.each([false, true])('holds a frame positioned after natural completion (rewin
   expect(sample(24).motionTime(7)).toBe(5)
   expect(sample(8).motionTime(7)).toBe(2)
   expect(sample(4).motionTime(7)).toBe(4)
+})
+
+function motionInput(at: number, ordinal: number, ...commands: unknown[][]) {
+  return { at, owner: 16, entry: 'control', ordinal, commands, draws: [] }
+}
+
+it('combines the musical head component and command rates without changing the recorded command', () => {
+  const component = Math.fround(.65), multiplier = Math.fround(.9)
+  const until = 16 / (component * multiplier)
+  expect(until).toBe(27.35042907817402)
+  const data = { ...fixture(), used: 0, until, motionClocks: [[8, 16, component, false]], events: [
+    motionInput(0, 0, [8, 16, 0], [6, 8, 1]),
+    motionInput(0, 1, ['MotionUpdateSpeed', 8, multiplier]),
+  ] }
+  const sample = createScenarioTrace(data, digest)
+  expect(sample(16 / multiplier).motionTime(8)).toBeCloseTo(16 * component, 12)
+  expect(sample(until - 1e-6).motionTime(8)).toBeLessThan(16)
+  expect(sample(until).motionTime(8)).toBe(16)
+  expect(sample(1).motionTime(8)).toBe(component * multiplier)
+  expect(sample(1).latest('rate', 8)?.value).toBe(multiplier)
+  expect(sample(until).draws).toBe(0)
+  const blocked = { at: until, owner: 8, reason: 'missing random draw' }
+  expect(() => createScenarioTrace({ ...data, status: 'review', blocked: [blocked] }, digest)).toThrow('Scenario')
+})
+
+it.each([true, false])('retains the component rate across pauses, restarts and branch changes (rewind=%s)', rewind => {
+  const sample = createScenarioTrace({ ...fixture(), used: 0, motionClocks: [[8, 8, .5, rewind], [11, 8, 2, false]], events: [
+    motionInput(0, 0, ['MotionUpdateSpeed', 8, .5], [6, 8, 1]),
+    motionInput(2, 1, ['MotionUpdateSpeed', 8, 0]),
+    motionInput(4, 2, ['MotionUpdateSpeed', 8, 2]),
+    motionInput(6, 3, ['MotionUpdateSpeed', 8, 2]),
+    motionInput(8, 4, [8, 16, 1], [7, 8, 0], [6, 11, 1]),
+    motionInput(9, 5, [8, 16, 0], [7, 11, 0], [6, 8, 1]),
+    motionInput(10, 6, ['MotionUpdateSpeed', 8, .5]),
+    motionInput(12, 7, ['MotionSetFrame', 8, 3], [6, 8, 1]),
+    motionInput(32, 8, ['MotionUpdateSpeed', 8, 2]),
+    motionInput(33, 9, [6, 8, 1]),
+  ] }, digest)
+  const times = [[0, 0], [1, .25], [2, .5], [3, .5], [4, .5], [6, 2.5], [7.25, 3.75], [8, null],
+    [9, 0], [10, 1], [11, 1.25], [12, 3], [31, 7.75], [32, rewind ? 0 : 8], [32.5, rewind ? 0 : 8],
+    [33, 0], [34, 1]] as const
+  for (const [at, frame] of [...times, ...[...times].reverse()]) expect(sample(at).motionTime(8)).toBe(frame)
+  expect(sample(8.5).motionTime(11)).toBe(1)
+  expect(sample(9).motionTime(11)).toBeNull()
+  expect(sample(3).latest('rate', 8)?.value).toBe(0)
+  expect(sample(8.5).latest('switch', 16)?.value).toBe(1)
+})
+
+it('rejects negative ordinary speeds and nonrepresentable products without treating them as pause', () => {
+  for (const [rate, value] of [[1, -1], [.5, Number.MIN_VALUE], [2, Number.MAX_VALUE], [1, NaN], [1, Infinity]]) {
+    const trace = { ...fixture(), used: 0, motionClocks: [[8, 16, rate, false]],
+      events: [motionInput(0, 0, ['MotionUpdateSpeed', 8, value], [6, 8, 1])] }
+    expect(() => createScenarioTrace(trace, digest)).toThrow('Scenario')
+  }
+})
+
+function signedTrace(duration = 1.5) {
+  const events = [
+    { at: 2, owner: 10, entry: 'select', ordinal: 0, draws: [], custom: 'Activate',
+      commands: [[8, 10, 1], [6, 19, -1]] },
+    { at: 2, owner: 7, entry: 'begin', ordinal: 0, draws: [], custom: 'Activate',
+      commands: [['MotionUpdateSpeed', 7, -1], [6, 7, 1]] },
+    ...[1, 1, -1, 1, -1, -1, 1].map((value, ordinal) => ({
+      at: ordinal + 3, owner: 7, entry: 'alarm', ordinal, draws: [],
+      commands: [['MotionUpdateSpeed', 7, value], ['MotionResume', 7, 1]],
+    })),
+  ]
+  return { ...fixture(), used: 0, events, signedMotionOwners: [7], effectsSha256: 'b'.repeat(64),
+    motionClocks: [[7, duration, 1, false], [19, 4, 1, false]] }
+}
+
+it('resumes both ways from a held or intermediate frame without resetting a sibling clock', () => {
+  const at = createScenarioTrace(signedTrace(), digest)
+  const samples = [[1, null], [2, 0], [2.75, 0], [3, 0], [4, 1], [4.5, 1.5], [5, 1.5],
+    [5.75, .75], [6, .5], [6.25, .75], [7, 1.5], [8, .5], [8.5, 0], [8.75, 0], [9, 0], [10, 1]] as const
+  for (const [time, frame] of [...samples, ...[...samples].reverse()]) {
+    const current = at(time)
+    expect(current.motionTime(7)).toBe(frame)
+    expect(current.motionTime(19)).toBe(time < 2 ? null : (time - 2) % 4)
+    expect(current.latest('resume', 7)?.value).toBe(time < 3 ? undefined : 1)
+    expect(current.latest('motion', 7)?.at).toBe(time < 2 ? undefined : 2)
+  }
+})
+
+it('clamps exactly at a fractional end and restores the last alarm across checkpoints', () => {
+  const row = signedTrace(1.6666666269302368)
+  const again = [...row.events].slice(0, 2)
+  row.events = [...again, ...Array.from({ length: 78 }, (_, ordinal) => ({
+    at: 3 + ordinal, owner: 7, entry: 'alarm', ordinal, draws: [],
+    commands: [['MotionUpdateSpeed', 7, ordinal % 4 < 2 ? 1 : -1], ['MotionResume', 7, 1]],
+  }))]
+  const at = createScenarioTrace(row, digest)
+  for (const origin of [3, 43, 75, 7, 43, 3]) {
+    const end = origin + 1.6666666269302368
+    expect(at(end).motionTime(7)).toBe(1.6666666269302368)
+    expect(at(end - .125).motionTime(7)).toBe(1.5416666269302368)
+    expect(at(end + 2).motionTime(7)).toBe(0)
+    expect(at(end + 2 - .125).motionTime(7)).toBe(.125)
+    expect(at(end + 2).latest('rate', 7)?.at).toBe(origin + 3)
+  }
+})
+
+it.each([1.5, 1.6666666269302368])('agrees with the isolated viewer at both angle thresholds (%s s)', duration => {
+  const model = new THREE.Group()
+  const track = new THREE.NumberKeyframeTrack('cover.position[x]', [0, duration], [0, 1])
+  const clip = new THREE.AnimationClip('cover', duration, [track])
+  clip.userData.wotbMotionClock = { duration, playbackRate: 1, rewindOnFinish: false }
+  model.userData.wotbTurretMotion = { schema: 1, bindings: { cover: { period: 1, thresholdDeg: 100 } } }
+  const driver = turretMotion(model, [clip], clip)!
+  const trace = signedTrace(duration)
+  const sample = createScenarioTrace(trace, digest)
+  const angles = [100, -110, 99, -100, -99, 0, 180]
+  for (const [i, angle] of angles.entries()) driver.observe(3 + i, 2, angle)
+  for (let step = 0; step <= 540; step++) {
+    const t = 2 + step / 60
+    expect(sample(t).motionTime(7)).toBe(driver.frameAt(t))
+  }
+  for (const t of [4.75, 2, 7.125, 11, 3.5]) expect(sample(t).motionTime(7)).toBe(driver.frameAt(t))
+})
+
+it('rejects malformed signed commands without changing the legacy speed domain', () => {
+  const good = signedTrace()
+  for (const change of [
+    { signedMotionOwners: [] }, { signedMotionOwners: [7, 7] }, { signedMotionOwners: [8] },
+    { signedMotionOwners: undefined }, { effectsSha256: undefined }, { motionClocks: undefined },
+    { motionClocks: [[7, 1, .5, false]] }, { motionClocks: [[7, 1, 1, true]] },
+    { events: good.events.slice(1) }, { events: good.events.slice(0, 1) },
+  ]) expect(() => createScenarioTrace({ ...good, ...change }, digest)).toThrow('Scenario')
+  for (const update of [
+    { owner: 8 }, { custom: 'Activate' }, { entry: 'wrong' }, { at: 2 },
+    { commands: [['MotionUpdateSpeed', 7, 1]] },
+    { commands: [['MotionResume', 7, 1], ['MotionUpdateSpeed', 7, 1]] },
+    { commands: [['MotionUpdateSpeed', 7, 1], [6, 7, 1]] },
+    { commands: [['MotionUpdateSpeed', 7, 0], ['MotionResume', 7, 1]] },
+    { commands: [['MotionUpdateSpeed', 7, 1], ['MotionResume', 7, 0]] },
+    { commands: [['MotionUpdateSpeed', 7, 1], ['MotionResume', 19, 1]] },
+  ]) {
+    const events = good.events.map((event, i) => i === 2 ? { ...event, ...update } : event)
+    expect(() => createScenarioTrace({ ...good, events }, digest)).toThrow('Scenario')
+  }
+  const first = { ...good.events[0], commands: [['MotionResume', 10, 1]] }
+  expect(() => createScenarioTrace({ ...fixture(), used: 0, events: [first] }, digest)).toThrow('Scenario')
 })
