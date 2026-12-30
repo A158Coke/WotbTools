@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { verifyRateOwners, verifyRateRegistrations } from './verify-attachment-rates.mjs'
 import { NodeIO } from '@gltf-transform/core'
-import { verifyIgnoredActions } from './verify-ignored-actions.mjs'
+import { verifyIgnoredActions, verifyParticleTargets } from './verify-ignored-actions.mjs'
 import { motionPoseSamples } from './verify-motion-cues.mjs'
 import {
   ATTACHMENT_STATES, attachmentInGarage, attachmentOptions, attachmentPartial, attachmentPreviewStates, cosmeticPath,
@@ -109,88 +110,6 @@ function compare(before, after) {
   return Object.fromEntries(Object.entries(groups).map(([name, counts]) => [name, Object.fromEntries(counts)]))
 }
 
-// Check the declared archive independently of the renderer. A missing
-// observer can leave a malformed row undrawn, so a browser pass alone
-// isn't evidence that its clock or modifier is usable.
-function checkSpeedCurve(line, end, limit, modifier = false) {
-  const { keys, hold } = line ?? {}
-  assert(Array.isArray(keys) && keys.length >= (modifier ? 2 : 1) && keys.length <= (modifier ? 8 : 64))
-  assert(Array.isArray(hold) && hold.length === keys.length && hold.every(v => v === 0 || (!modifier && v === 1)))
-  assert(keys.every(k => Array.isArray(k) && k.length === 4 && k.every(Number.isFinite)))
-  assert(keys[0][0] === 0 && keys.at(-1)[0] <= end)
-  if (modifier) assert(keys[0][1] === 0 && keys.at(-1)[1] === 1)
-  for (const [i, [t, value, outgoing, incoming]] of keys.entries()) {
-    assert(value >= 0 && value <= limit)
-    if (!keys[i + 1]) continue
-    const [next, target] = keys[i + 1]
-    const span = next - t
-    assert(span > 0)
-    if (modifier) {
-      assert(target >= value && outgoing === (target - value) / span && incoming === outgoing)
-    } else {
-      assert(Math.abs(value + span * outgoing / 3) <= limit && Math.abs(target - span * incoming / 3) <= limit)
-    }
-  }
-}
-
-function checkSpeedGeometry(row) {
-  const vector = (v, n) => Array.isArray(v) && v.length === n && v.every(Number.isFinite)
-  assert(vector(row.position, 3) && vector(row.color, 3))
-  assert(vector(row.rectSize, 3) && row.rectSize.every(x => x >= 0))
-  assert([row.size, row.sizeVariation].every(v => vector(v, 2) && v.every(x => x >= 0)))
-  assert([row.radius, row.innerRadius, row.range, row.angleBase, row.angleVariation,
-    row.rotation, row.rotationVariation, row.spin, row.alpha].every(Number.isFinite))
-  assert(row.alpha >= 0 && row.alpha <= 1 && row.innerRadius >= 0 && row.innerRadius <= row.radius)
-  assert(Array.isArray(row.frames) && row.frames.length > 0 && row.frames.length <= 64
-    && row.frames.every(frame => vector(frame, 8)))
-  for (const curve of [row.alphaOverLife, row.sizeOverLife]) {
-    assert(Array.isArray(curve) && curve.length > 0 && curve.length <= 8
-      && curve.every((pair, i) => vector(pair, 2) && pair[0] >= 0 && pair[1] >= 0
-        && (i === 0 || pair[0] > curve[i - 1][0])))
-  }
-}
-
-function checkSpeedLayer(row, textures) {
-  assert(row?.shape === 'rect' && row.blend === 'additive' && row.clearOnRestart === true && row.offset === 0)
-  assert(Number.isSafeInteger(row.texture) && textures?.[row.texture])
-  assert(Number.isSafeInteger(row.orientation) && row.orientation > 0 && row.orientation <= 15)
-  assert(Array.isArray(row.birthWindow) && row.birthWindow.length === 2)
-  const [start, end] = row.birthWindow
-  assert([start, end, row.duration, row.count, row.countVariation, row.life, row.lifeVariation].every(Number.isFinite))
-  assert(start >= 0 && end - start >= 1 / 60 && end <= row.duration && row.duration <= 1024)
-  assert(row.count > 0 && row.countVariation >= 0 && row.count + row.countVariation <= 60)
-  assert(row.life > 0 && row.lifeVariation >= 0 && row.life + row.lifeVariation <= 6)
-  assert(row.speed === 0 && row.speedVariation === 0)
-  const otherClocks = ['effectCues', 'layerLoop', 'spawnWindow', 'mapSingleCycle', 'repeatCount', 'prewarm',
-    'socketStepPoses', 'socketBirthPoses', 'parentPath', 'parentBurst', 'nestedSource', 'singleParticle',
-    'startEvent', 'stopAt', 'destructibleId', 'forceCycle', 'constantForces', 'frequencyWinds', 'simpleForce',
-    'particleGravity', 'winds', 'wind', 'stretchVelocity', 'ignoreWorldScale', 'environmentFog', 'velocityOverLife']
-  assert(!otherClocks.some(key => Object.hasOwn(row, key)), 'Unexpected speed layer clock')
-  checkSpeedGeometry(row)
-  checkSpeedCurve(row.speedModifier, 1, 1, true)
-  checkSpeedCurve(row.countSegments, end, row.count)
-  checkSpeedCurve(row.countVariationSegments, end, row.countVariation)
-  if (start) assert(row.countSegments.keys.length === 1 && row.countVariationSegments.keys.length === 1)
-}
-
-function verifySpeedRegistrations(references, extras, textures) {
-  const envelope = extras?.wotbSpeedRates
-  const support = extras?.wotbPreviewSupport
-  const requires = support?.particles?.requires_vehicle_speed
-  if (envelope !== undefined) {
-    assert(envelope?.schema === 1 && Array.isArray(envelope.layers) && envelope.layers.length > 0
-      && envelope.layers.length <= 16 && requires === envelope.layers.length && support.partial === true,
-    'Invalid speed layer count or diagnostics')
-    for (const row of envelope.layers) checkSpeedLayer(row, textures)
-  } else assert.equal(requires, undefined, 'Missing speed envelope')
-  for (const { part, state } of references) {
-    const selector = part.states?.[state]
-    if (envelope === undefined) assert.equal(selector?.speedPreview, undefined, 'Unexpected speed preview')
-    else assert(state && selector?.speedPreview === true && selector.partial === true && part.source === support.source,
-      'Mismatched speed preview registration')
-  }
-}
-
 async function inspectPackage(files, readFile) {
   const io = new NodeIO()
   const verified = { bytes: 0, limitations: [], ...sceneReport() }
@@ -201,14 +120,20 @@ async function inspectPackage(files, readFile) {
       const doc = await io.binaryToJSON(bytes)
       const { json } = doc
       const result = verifySceneBindings(json, references.keys())
-      assert(!json.nodes?.some(n => n.extras?.wotbSpeedRates !== undefined), 'Speed layers require a scene owner')
+      verifyRateOwners(json, true)
       for (const [scene, { part, state, references: registrations }] of references) {
         const selected = json.scenes[scene ?? json.scene ?? 0]
-        verifySpeedRegistrations(registrations, selected.extras, json.textures)
+        await verifyRateRegistrations(registrations, selected.extras, json)
         recordSupport(verified, selected.extras?.wotbPreviewSupport, part, state, file, scene ?? json.scene ?? 0)
         for (const action of verifyIgnoredActions(selected.extras?.wotbPreviewSupport, readFile)) {
           verified.ignoredActions ??= []
           verified.ignoredActions.push({ file, scene, state, action })
+        }
+        const resolution = verifyParticleTargets(selected.extras?.wotbPreviewSupport, readFile)
+        if (resolution) {
+          assert(state == null && !selected.extras.wotbPreviewSupport.actionPartial, 'Unexpected particle target scope')
+          verified.particleTargets ??= []
+          verified.particleTargets.push({ file, scene, resolution })
         }
         samples.push({ file, scene, part, state, clips: selected.extras?.wotbPreviewAnimations,
           motionPoses: motionPoseSamples(doc, selected) })
@@ -417,6 +342,7 @@ async function inspectPresets(files, pack, report) {
   for (const [file, registrations] of files) {
     const doc = await io.binaryToJSON(pack.verified(file))
     const { json } = doc
+    verifyRateOwners(json, false)
     const seen = new Set()
     for (const { preset, states, key, tank } of registrations) {
       const proof = verifySceneBindings(json, states.map(([, row]) => row.scene))

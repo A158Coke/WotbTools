@@ -122,6 +122,116 @@ function speedFixture() {
   return { doc, row, states, extras, proof: extras.wotbPreviewSupport }
 }
 
+it('keeps point gravity limitations and atlas samplers bound to the scene', async () => {
+  function point() {
+    const { doc, extras, proof, row, states } = speedFixture()
+    delete extras.wotbSpeedRates
+    delete states.battle.speedPreview
+    for (const key of ['speedModifier', 'countSegments', 'countVariationSegments']) delete row[key]
+    doc.samplers = [{ wrapS: 33071, wrapT: 33071, minFilter: 9729, magFilter: 9729 }]
+    doc.textures[0].sampler = 0
+    proof.particles = { rendered: 1, requires_point_gravity_inputs: 1 }
+    extras.ambientParticles = [Object.assign(row, {
+      orientation: 1, frameFPS: 1, count: 70, countVariation: 0, prewarm: 2, birthWindow: [0, row.duration],
+      pointGravity: { center: [0, 1, 0], radius: .5, power: [1, 1, 1], powerVariation: [0, 0, 0],
+        spin: [0, 0, 0], spinVariation: [0, 0, 0] },
+    })]
+    return { doc, extras, proof, row, run: () => fixture(states, { doc }).run() }
+  }
+  await expect(point().run()).resolves.toMatchObject({ candidate: { support: { partial: 1 } } })
+  for (const edit of [
+    x => { x.proof.particles.requires_point_gravity_inputs = 2 },
+    x => { delete x.proof.particles.requires_point_gravity_inputs; x.proof.partial = false },
+    x => { delete x.extras.ambientParticles }, x => { x.row.birthWindow[1] = 15 },
+    x => { x.doc.samplers[0].wrapT = 10497 }, x => { x.row.speed = 1 },
+    x => { x.row.pointGravity.radius = -.5 }, x => { x.row.pointGravity.radius = 0 },
+    x => { delete x.row.pointGravity.center }, x => { x.row.pointGravity.power[2] = null },
+    x => { x.row.pointGravity.spin = [1, 2] }, x => { x.row.pointGravity.spinVariation[2] = -1 },
+    x => { x.row.pointGravity.powerVariation[0] = 1e7 }, x => { x.row.lifeVariation = 3 },
+    x => { delete x.row.frameFPS }, x => { x.row.frameFPS = 61 }, x => { x.row.randomFrameOnStart = true },
+    x => { x.row.frames[0][6] = .5 }, x => { x.row.spinOverLife = [[0, 1]] },
+    x => { x.row.constantForces = [{ mode: 1, power: [1, 1, 1], window: [0, 10] }] },
+    x => { x.row.pointGravity.animation = { keys: [[0, 1, -5, 0], [1, 2, 0, 0]], hold: [0, 0] } },
+  ]) {
+    const state = point()
+    edit(state)
+    await expect(state.run()).rejects.toThrow()
+  }
+})
+
+function detachedFixture() {
+  const doc = sceneDoc()
+  doc.images = [{ uri: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQ52X9DwABkQEpCCro4QAAAABJRU5ErkJggg==' }]
+  doc.textures = [{ source: 0, sampler: 0 }]
+  doc.samplers = [{ wrapS: 33071, wrapT: 33071, minFilter: 9729, magFilter: 9729 }]
+  const states = { battle: { scene: 0, partial: true }, shoot: { scene: 1 } }
+  const extras = doc.scenes[0].extras
+  const axis = v => ({ keys: [[0, v, 0, 0]], hold: [0] })
+  const plan = { schema: 1, finish: .25, end: .1, gap: .05, direction: [axis(1), axis(0), axis(0)],
+    variation: [0, 0, 1], poses: Array.from({ length: 15 }, (_, i) => [i / 60, 0, 0, 0, 0, 0, 1]) }
+  const row = {
+    shape: 'point', particles: true, detachedBurst: plan, position: [0, 0, 0], offset: 0, duration: .75,
+    texture: 0, frames: [[0, 0, 1, 1, 0, 0, 1, 1]], blend: 'additive', color: [1, 1, 1], alpha: 1,
+    count: 55, countVariation: 100, life: .25, lifeVariation: .25, repeatCount: 1, birthWindow: [0, .25],
+    radius: 0, innerRadius: 0, angleBase: 0, angleVariation: 2 * Math.PI, range: .3, speed: .7, speedVariation: 1.8,
+    size: [.03, .03], sizeVariation: [.12, .12], rotation: 0, rotationVariation: 0, spin: 0, spinVariation: 0,
+    alphaOverLife: [[0, 1]], alphaSegments: axis(.8), sizeOverLife: [[0, 1], [1, 0]], sizeOverLifeY: [[0, 1]],
+    velocityOverLife: [[0, 1], [1, .6]], stretchVelocity: [1, 0],
+    constantForces: [{ mode: 2, power: [9, 0, 0], window: [0, .75] }],
+  }
+  const proof = { schema: 1, source: 'example.sc2', partial: true, actionPartial: false,
+    unboundChannels: 0, particles: { requires_detached_burst_inputs: 1 } }
+  extras.wotbPreviewSupport = proof
+  extras.wotbDetachedRates = { schema: 1, layers: [row] }
+  return { doc, extras, proof, row, plan, states, run: () => fixture(states, { doc }).run() }
+}
+
+it('binds every detached burst to its standalone scene, input gap and clamped atlas', async () => {
+  await expect(detachedFixture().run()).resolves.toMatchObject({ candidate: { support: { partial: 1,
+    particles: { requires_detached_burst_inputs: 1 } } } })
+  for (const corrupt of [
+    x => { delete x.extras.wotbDetachedRates },
+    x => { x.extras.wotbDetachedRates.schema = 2 },
+    x => { x.extras.wotbDetachedRates.layers = [] },
+    x => { x.proof.particles.requires_detached_burst_inputs = 2 },
+    x => { x.extras.wotbDetachedRates.layers = Array(17).fill(x.row); x.proof.particles.requires_detached_burst_inputs = 17 },
+    x => { delete x.proof.particles.requires_detached_burst_inputs; x.proof.partial = false },
+    x => { x.proof.partial = false }, x => { x.states.battle.partial = false },
+    x => { x.doc.nodes[0].extras = { wotbDetachedRates: x.extras.wotbDetachedRates } },
+    x => { x.doc.nodes[0].extras = { ambientParticles: [x.row] } },
+    x => { x.extras.ambientParticles = [x.row] }, x => { x.extras.gunEffectEnd = 2 },
+    x => { x.extras.wotbNestedRates = { schema: 1, layers: [x.row] } },
+    x => { x.extras.wotbSpeedRates = { schema: 1, layers: [x.row] } },
+    x => { x.row.mdVariant = 'snow' }, x => { delete x.row.detachedBurst }, x => { x.plan.schema = 2 },
+    x => { x.plan.poses.pop() }, x => { x.plan.poses[1][6] = 2 }, x => { x.plan.direction.length = 1 },
+    x => { x.plan.variation[0] = 1 }, x => { x.plan.direction[0].keys[0][3] = 1 },
+    x => { x.plan.direction[0] = { keys: [[0, 1, -2, -2], [1, -1, 0, 0]], hold: [0, 0] } },
+    x => { x.plan.direction[0] = { keys: [[0, 1, -8, 8], [1, 1, 0, 0]], hold: [0, 0] } },
+    x => { x.plan.poses[1][0] = 1e7 }, x => { x.plan.gap = 1e7 }, x => { x.plan.end = .01 },
+    x => { x.row.count = 1 }, x => { x.row.frames[0][2] = 1.01 }, x => { x.row.frames[0][4] = .1 },
+    x => { x.row.speedModifier = {} }, x => { x.row.pivot = [1, 0] }, x => { delete x.row.velocityOverLife },
+    x => { x.plan.variation[0] = -1 }, x => { x.plan.gap = -1 }, x => { x.plan.end = 0 },
+    x => { x.row.duration = 1 }, x => { x.row.countVariation = .5 }, x => { x.row.repeatCount = 2 },
+    x => { x.row.frames.push(x.row.frames[0]) }, x => { x.doc.samplers[0].wrapS = 10497 },
+    x => { x.doc.samplers[0].minFilter = 9728 }, x => { x.doc.textures[0].source = 1 },
+  ]) {
+    const data = detachedFixture()
+    corrupt(data)
+    await expect(data.run()).rejects.toThrow()
+  }
+})
+
+it('rejects mismatched evidence on another registration even when its placement is already partial', async () => {
+  const { doc, states } = detachedFixture()
+  const { run, writePreview } = fixture(states, { doc })
+  const part = { slot: 'slot', anchor: null, source: 'example.sc2', file: 'parts/next.glb', states, matrix: Array(16).fill(0) }
+  for (const change of [{ source: 'other.sc2' }, { partial: true, states: { ...states, battle: { scene: 0 } } }]) {
+    const parts = [part, { ...part, slot: 'other', ...change }]
+    writePreview({ schema: 1, items: [{ key: 'prop', placements: { 1: { parts, partial: true } } }] })
+    await expect(run()).rejects.toThrow(/detached burst/i)
+  }
+})
+
 it('matches every speed declaration to the GLB, including nonrepresentative mounts', async () => {
   const { doc, states } = speedFixture()
   const { run, writePreview } = fixture(states, { doc })

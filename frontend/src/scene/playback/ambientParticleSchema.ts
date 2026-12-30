@@ -1,6 +1,7 @@
 import { completedTicks, particleHz, ticksUntil } from './particleTicks.js'
 import { validEffectCues } from './mapEffectClock.js'
 import type { AmbientParticles } from './ambientParticles.js'
+import { validDetached } from './attachmentBurstSchema.js'
 import type { FrequencyWind } from '../particleWindNoise.js'
 import { isFuseBlendEdges, isParticleBlend } from './particleBlending.js'
 import { isMapParticleLoop } from './mapParticleLoops.js'
@@ -194,35 +195,87 @@ function validSocketStretch(p: AmbientParticles) {
     && validSteadyStretch(p)
 }
 
+function fullStrip(frames: number[][]) {
+  return frames.every((frame, i) =>
+    frame.every((v, j) => v === [i / frames.length, 0, 1 / frames.length, 1, 0, 0, 1, 1][j]))
+}
+
+function validNoise(p: AmbientParticles) {
+  const noise = p.noise, drag = p.constantForces?.[0]
+  return !!noise && p.flow === undefined && p.blend === 'alpha' && p.randomFrameOnStart === true
+    && !p.blendFrames && !p.frameFPS && !p.loopFrames && !p.colorOverLife && !p.alphaSegments
+    && p.alpha === 1 && p.alphaOverLife.length === 1 && p.alphaOverLife[0][0] === 0 && p.alphaOverLife[0][1] === 1
+    && p.shape === 'disc' && p.radius === 0 && p.innerRadius === 0 && p.speed === 0
+    && (!p.spinOverLife || (p.spinOverLife.length === 1 && p.spinOverLife[0][0] === 0))
+    && drag?.mode === 1 && drag.power.every(v => v >= 0) && drag.power.some(v => v > 0)
+    && Number.isInteger(p.prewarm) && Number.isInteger(p.duration) && p.count <= 30
+    && pair(noise.scroll) && [...noise.scroll, noise.scale].every(v => finite(v) && Math.abs(v) <= 3.4028234663852886e38 / 8)
+    && validAlphaSegments(noise.erosion) && noise.erosion.keys[0][0] === 0 && noise.erosion.keys.at(-1)![0] <= 1
+    && noise.erosion.keys.every(key => key.every(v => finite(Math.fround(v))))
+}
+
 function validFlow(p: AmbientParticles) {
-  const flow = p.flow, warm = p.prewarm
-  const gravity = p.constantForces?.[0]
-  return !!flow && Number.isSafeInteger(p.texture) && p.texture >= 0
-    && Number.isSafeInteger(flow.texture) && flow.texture >= 0 && flow.texture !== p.texture
+  const flow = p.flow, gravity = p.constantForces?.[0]
+  return !!flow && p.noise === undefined && p.frames.length === 1
     && [flow.speed, flow.strength].every(v => finite(v) && finite(Math.fround(v * 6)))
-    && p.frames.length === 1 && p.frames[0].every((v, i) => v === [0, 0, 1, 1, 0, 0, 1, 1][i])
-    && (p.blend === 'alpha' || p.blend === 'additive') && (p.orientation ?? 1) === 1
-    && (p.shape === 'rect' || p.shape === 'point') && p.clearOnRestart === true
+    && (p.blend === 'alpha' || p.blend === 'additive') && (p.shape === 'rect' || p.shape === 'point')
+    && 30 % p.count === 0 && gravity?.mode === 2 && gravity.power[0] !== 0
+    && gravity.power[1] === 0 && gravity.power[2] === 0
+    && [p.frameFPS, p.randomFrameOnStart, p.blendFrames].every(v => v === undefined)
+}
+
+function validPrewarmedMap(p: AmbientParticles) {
+  const map = p.flow ?? p.noise, warm = p.prewarm
+  const force = p.constantForces?.[0]
+  return !!map && Number.isSafeInteger(p.texture) && p.texture >= 0
+    && Number.isSafeInteger(map.texture) && map.texture >= 0 && map.texture !== p.texture
+    && fullStrip(p.frames) && (p.orientation ?? 1) === 1 && p.clearOnRestart === true
     && p.birthWindow?.[0] === 0 && p.birthWindow[1] === p.duration && p.duration <= 10000
     && finite(warm) && warm >= p.life + p.lifeVariation && warm < p.duration
     && Number.isInteger(warm * 30) && Number.isInteger(p.duration * 60)
-    && Number.isInteger(p.count) && 30 % p.count === 0 && Number.isInteger(warm * p.count)
-    && !p.countVariation && !p.speedVariation && p.constantForces?.length === 1 && gravity?.mode === 2
-    && gravity.power[0] !== 0 && gravity.power[1] === 0 && gravity.power[2] === 0
-    && gravity.window[0] === 0 && gravity.window[1] === p.duration
+    && Number.isInteger(p.count) && Number.isInteger(warm * p.count)
+    && !p.countVariation && !p.speedVariation && p.constantForces?.length === 1
+    && force?.window[0] === 0 && force.window[1] === p.duration
     && [p.mapSingleCycle, p.layerLoop, p.spawnWindow, p.countSegments, p.distanceRate, p.velocityOverLife,
       p.spinSegments, p.stretchVelocity, p.socketStretch, p.fresnel, p.startEvent, p.ignoreWorldScale,
-      p.frameFPS, p.randomFrameOnStart, p.blendFrames, p.animSpeedOverLife].every(v => v === undefined)
+      p.animSpeedOverLife].every(v => v === undefined)
+    && (p.noise === undefined ? validFlow(p) : validNoise(p))
+}
+
+function validPointGravity(p: AmbientParticles) {
+  const force = p.pointGravity
+  if (!force || !pair(p.birthWindow) || p.birthWindow[0] !== 0 || p.birthWindow[1] !== p.duration
+      || p.clearOnRestart !== true || p.repeatCount !== undefined || !Number.isInteger(p.duration)
+      || p.duration > 10000 || !Number.isInteger(p.prewarm ?? 0) || (p.prewarm ?? 0) >= p.duration
+      || !Number.isInteger(p.count) || p.count > 120 || p.countVariation || p.life + p.lifeVariation > 3
+      || !Number.isSafeInteger(p.texture) || p.texture < 0 || p.shape !== 'rect' || p.speed || p.speedVariation
+      || p.spin || p.spinVariation || p.randomFrameOnStart || (p.orientation ?? 1) !== 1
+      || !['alpha', 'additive'].includes(p.blend) || !finite(p.frameFPS) || p.frameFPS <= 0 || p.frameFPS > 60
+      || !p.frames.every(([u, v, w, h, x, y, a, b]) =>
+        u >= 0 && v >= 0 && w > 0 && h > 0 && u + w <= 1 && v + h <= 1 && !x && !y && a === 1 && b === 1)) return false
+  if ([p.flow, p.noise, p.mapSingleCycle, p.layerLoop, p.spawnWindow, p.countSegments, p.distanceRate,
+    p.velocityOverLife, p.spinOverLife, p.spinSegments, p.stretchVelocity, p.fresnel, p.startEvent, p.ignoreWorldScale,
+    p.animSpeedOverLife, p.sizeXSegments, p.sizeYSegments, p.constantForces, p.effectCues, p.forceCycle,
+    p.wind, p.winds, p.frequencyWinds, p.simpleForce, p.particleGravity, p.rotationVariationJitter]
+    .some(value => value !== undefined)) return false
+  return [force.center, force.power, force.powerVariation, force.spin, force.spinVariation]
+    .every(v => triple(v) && v.every(x => Math.abs(x) <= 1e6))
+    && finite(force.radius) && force.radius > 0 && force.radius <= 1e6
+    && force.powerVariation.every(x => x >= 0) && force.spinVariation.every(x => x >= 0)
+    && (force.animation === undefined || (boundedRate(force.animation, 1e6, 0, 0)
+      && force.animation.keys.length <= CURVE_KEYS && force.animation.keys[0][0] === 0 && force.animation.keys.at(-1)![0] <= 1))
 }
 
 function validClear(p: AmbientParticles) {
-  if (p.clearOnRestart === undefined) return p.flow === undefined
+  if (p.pointGravity !== undefined) return validPointGravity(p)
+  const textured = p.flow !== undefined || p.noise !== undefined
+  if (p.clearOnRestart === undefined) return !textured
   if (p.clearOnRestart !== true || p.repeatCount !== undefined) return false
-  if (p.spawnWindow !== undefined) return p.flow === undefined && p.birthWindow === undefined
+  if (p.spawnWindow !== undefined) return !textured && p.birthWindow === undefined
   const drag = p.constantForces?.[0]
   if ([p.effectCues, p.forceCycle, p.wind, p.winds, p.frequencyWinds, p.simpleForce, p.particleGravity]
     .some(v => v !== undefined)) return false
-  if (p.flow !== undefined) return validFlow(p)
+  if (textured) return validPrewarmedMap(p)
   if (!p.countSegments) return validSteadyStretch(p)
   return !!p.birthWindow
     && p.duration <= 1024 && p.constantForces?.length === 1 && drag?.mode === 1 && drag.window[0] === 0
@@ -362,6 +415,7 @@ export function particlesEntry(value: unknown): value is AmbientParticles {
     && (p.birthWindow === undefined || (pair(p.birthWindow) && p.birthWindow[0] >= 0
       && p.birthWindow[1] > p.birthWindow[0] && p.birthWindow[1] <= p.duration))
     && validClear(p) && validSocketStretch(p)
+    && (p.detachedBurst === undefined || validDetached(p))
     && (p.spawnWindow === undefined || (pair(p.spawnWindow) && p.spawnWindow[0] >= 0
       && p.spawnWindow[1] > p.spawnWindow[0] && p.spawnWindow[1] <= p.duration
       && (p.socketBirthPoses !== undefined || p.spawnWindow[1] - p.spawnWindow[0] <= p.life + p.lifeVariation)))

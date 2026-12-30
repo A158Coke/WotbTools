@@ -1,4 +1,7 @@
-import { bindFlowClock, flowAge, flowGravity } from './attachmentFlowRate.js'
+import { burstAgeGlsl, burstClockGlsl, burstForceGlsl } from './attachmentBurstGeometry.js'
+import { linearParticleSampler, frameTexture, socketForceTexture } from './particleTextures.js'
+import { pointUniforms, pointVertex } from './attachmentPointGravity.js'
+import { usesRateClock, bindRateClock, rateAge, flowGravity, rateMapVaryings } from './attachmentFlowRate.js'
 import { forceStep, amplitudeCurve, gravityCurve } from './ambientParticleForces.js'
 import { mapParticleLoopCycle } from './mapParticleLoops.js'
 import { nestedSourceGlsl, nestedUniforms, type NestedPaths } from './mapNestedParticles.js'
@@ -97,11 +100,8 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
       uniform int uWindCount;
       uniform vec4 uLodDistances;
       uniform vec4 uLodMask;
-      #if RATE_FLOW
-        uniform vec2 uFlowRateAndStrength;
-        uniform vec4 uFlowClock;
-        varying vec3 vFlowData;
-      #endif
+      ${rateMapVaryings}
+      ${p.detachedBurst ? burstClockGlsl : ''}
       varying vec2 vCornerUv;
       varying float vOpacity;
       varying float vOverLife;
@@ -117,12 +117,17 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
       ${spriteSegmentCode('WindAmplitude', amplitudeCurve(p))}
       ${spriteSegmentCode('Velocity', p.velocitySegments)}
       ${spriteSegmentCode('Gravity', gravityCurve(p))}
-      void main() {
+      ${p.pointGravity ? pointVertex(p.pointGravity) : regularVertex(p)}`
+
+function regularVertex(p: AmbientParticles) {
+  return /* glsl */ `void main() {
         vec4 center = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
         float elapsed = max(uTime - uOffset, 0.0) + uPrewarm;
-        #if RATE_FLOW
-          if (uFlowClock.x < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-          ${flowAge}
+        #if DETACHED_BURST
+          ${burstAgeGlsl}
+        #elif RATE_CLOCK
+          if (uRateClock.x < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+          ${rateAge}
         #else
         float effectTime = (uAuthoredBirths > 1.5 || (uAuthoredBirths > 0.5 && uMapSingleCycle < 0.5)) ? mod(elapsed, uDuration) : elapsed;
         float age = effectTime >= aState.x
@@ -139,15 +144,19 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         #else
           vOpacity = (overLife < 1.0) ? curveAt(uAlphaCurve, overLife) : 0.0;
         #endif
+        #if RATE_NOISE
+          vOpacity = floor(vOpacity * 255.0) / 255.0;
+        #endif
         #if DISPLAY_LOD == 1
           float dist = length(center.xyz);
           int lod = dist < uLodDistances.x ? 0 : dist < uLodDistances.y ? 1 : dist < uLodDistances.z ? 2 : 3;
           vOpacity *= uLodMask[lod];
         #endif
-        // The cycle can be shorter than the authored lifetime. In that
-        // case the pre-birth sentinel age alone cannot hide a cleared slot.
+        #if !RATE_CLOCK && !DETACHED_BURST
+        // The CPU clock already checked both the active window and the slot.
         if (uTime < uOffset || (uStopAt >= 0.0 && uTime >= uStopAt) || (uRepeatCount > 0.0 && elapsed >= uDuration * uRepeatCount)
             || (uAuthoredBirths > 0.5 && (effectTime < aState.x || effectTime - age > uBirthEnd))) vOpacity = 0.0;
+        #endif
         if (vOpacity <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
         #if RATE_FLOW
           vec2 phase = fract(age * uFlowRateAndStrength.x + vec2(0.0, 0.5)) - 0.5;
@@ -158,9 +167,11 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         #if FORCE_COUNT > 0 || SIMPLE_FORCE || PARTICLE_GRAVITY || FREQUENCY_WINDS > 0 || OVER_LIFE_FORCE
           vec3 worldSpeed = mat3(modelMatrix) * aMotion.xyz * aMotion.w;
           vec3 worldDisplacement = vec3(0.0);
-          #if RATE_FLOW
+          #if DETACHED_BURST
+            ${burstForceGlsl}
+          #elif RATE_FLOW
             ${flowGravity}
-          #else
+          #elif !RATE_NOISE
           const float stepTime = 1.0 / 60.0;
           for (int step = 0; step < FORCE_STEPS; step++) {
             if (step >= uForceSteps) break;
@@ -309,7 +320,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         // @mapFogView center.xyz
         #include <logdepthbuf_vertex>
       }`
-
+}
 
 function curveUniform(keys: Pair[]) {
   const filled = keys.map(([t, v]) => new THREE.Vector2(t, v))
@@ -317,43 +328,13 @@ function curveUniform(keys: Pair[]) {
   return filled
 }
 
-function socketForceTexture(values: number[][]) {
-  const data = new Float32Array(values.length * 4)
-  values.forEach((value, i) => data.set(value, i * 4))
-  const texture = new THREE.DataTexture(data, values.length, 1, THREE.RGBAFormat, THREE.FloatType)
-  texture.needsUpdate = true
-  return texture
-}
-
-function frameTexture(frames: AmbientParticles['frames']) {
-  const rowLength = frames.length * 4
-  const data = new Float32Array(rowLength * 2)
-  frames.forEach((frame, i) => {
-    data.set(frame.slice(0, 4), i * 4)
-    data.set(frame.slice(4, 8), rowLength + i * 4)
-  })
-  const texture = new THREE.DataTexture(data, frames.length, 2, THREE.RGBAFormat, THREE.FloatType)
-  texture.minFilter = THREE.NearestFilter
-  texture.magFilter = THREE.NearestFilter
-  texture.wrapS = THREE.ClampToEdgeWrapping
-  texture.wrapT = THREE.ClampToEdgeWrapping
-  texture.colorSpace = THREE.NoColorSpace
-  texture.needsUpdate = true
-  return texture
-}
-
-function flowSampler(texture: THREE.Texture, wrap: THREE.Wrapping) {
-  return texture.wrapS === wrap && texture.wrapT === wrap && texture.colorSpace === THREE.NoColorSpace
-    && texture.minFilter === THREE.LinearFilter && texture.magFilter === THREE.LinearFilter
-}
-
 export function makeParticleMaterial(
-  p: AmbientParticles, texture: THREE.Texture, cycle: number, nested?: NestedPaths, flow?: THREE.Texture | null,
+  p: AmbientParticles, texture: THREE.Texture, cycle: number, nested?: NestedPaths, auxiliary?: THREE.Texture | null,
 ) {
-  // Shared GLB textures retain their authored samplers, even when another
-  // layer references the same image with different addressing.
-  if (p.flow && (!flow || !flowSampler(texture, THREE.ClampToEdgeWrapping) || !flowSampler(flow, THREE.RepeatWrapping))) {
-    throw new Error('Missing or incompatible particle flow texture')
+  if ((p.pointGravity || p.detachedBurst) && !linearParticleSampler(texture, THREE.ClampToEdgeWrapping)) throw new Error('Invalid particle atlas')
+  if ((p.flow || p.noise) && (!auxiliary || !linearParticleSampler(texture, THREE.ClampToEdgeWrapping)
+      || !linearParticleSampler(auxiliary, THREE.RepeatWrapping))) {
+    throw new Error('Missing or incompatible particle ' + (p.flow ? 'flow' : 'noise') + ' texture')
   }
   texture.colorSpace = THREE.NoColorSpace
   const lod = p.lod?.active ?? [true, true, true, true]
@@ -368,18 +349,17 @@ export function makeParticleMaterial(
   while (windEnd.length < MAX_WINDS) windEnd.push(-1)
   const frameTex = frameTexture(p.frames)
   const identity: Pair[] = [[0, 1]]
-  // Steady map rows carry an explicit forceCycle from the map build path so
-// restarting scene effects reapply their authored wind/gravity windows.
   const forceCycle = p.forceCycle ?? 0
   const usesForceLoop = Boolean((p.constantForces?.length ?? 0) > 0 || p.simpleForce || p.particleGravity
     || (p.frequencyWinds?.length ?? 0) > 0 || p.overLifeForce || (p.spinSegments?.keys.length ?? 0) > 0)
   const rawForceSteps = usesForceLoop ? Math.max(0, Math.ceil((p.life + p.lifeVariation) * 60)) : 0
   const forceStepsBucket = bucketForceSteps(rawForceSteps)
+  const opacity = p.noise?.erosion ?? p.alphaSegments
   const material = new THREE.ShaderMaterial({
     defines: {
       SOFT_PARTICLES: p.softDepthSlope === undefined ? 0 : 1, DISPLAY_LOD: p.lod ? 1 : 0,
       IGNORE_WORLD_SCALE: p.ignoreWorldScale ? 1 : 0,
-      ALPHA_SEGMENTS: p.alphaSegments?.keys.length ?? 0,
+      ALPHA_SEGMENTS: opacity?.keys.length ?? 0,
       PARTICLE_SPIN_CURVE: p.spinOverLife ? 1 : 0,
       SIZE_X_SEGMENTS: p.sizeXSegments?.keys.length ?? 0,
       SIZE_Y_SEGMENTS: p.sizeYSegments?.keys.length ?? 0,
@@ -388,7 +368,9 @@ export function makeParticleMaterial(
       ORDERED_FORCES: p.orderedWorldForces === 1 ? 1 : 0,
       SIMPLE_FORCE: p.simpleForce ? 1 : 0, SOCKET_FORCE: p.socketForces ? 1 : 0,
       RATE_FRESNEL: p.fresnel ? 1 : 0,
-      RATE_FLOW: p.flow ? 1 : 0,
+      RATE_CLOCK: usesRateClock(p) ? 1 : 0,
+      DETACHED_BURST: p.detachedBurst ? 1 : 0,
+      RATE_FLOW: p.flow ? 1 : 0, RATE_NOISE: p.noise ? 1 : 0,
       FORCE_STEPS: forceStepsBucket,
       STRETCH_VELOCITY: p.stretchVelocity ? 1 : 0,
       SOCKET_STRETCH: p.socketStretch ? 1 : 0,
@@ -400,10 +382,11 @@ export function makeParticleMaterial(
       DIRECTED_PLANE: p.orientation && p.orientation !== 1 ? 1 : 0,
     },
     uniforms: {
+      ...pointUniforms(p.pointGravity),
       ...softParticleUniforms(p.softDepthSlope),
       ...frequencyWindUniforms(p.frequencyWinds),
       ...nestedUniforms(p, nested, curveUniform),
-      ...alphaSegmentUniforms(p.alphaSegments),
+      ...alphaSegmentUniforms(opacity),
       ...spriteSegmentUniforms('SizeX', p.sizeXSegments),
       ...spriteSegmentUniforms('SizeY', p.sizeYSegments),
       ...spriteSegmentUniforms('Spin', p.spinSegments),
@@ -438,8 +421,12 @@ export function makeParticleMaterial(
       uEmitterOffset: { value: new THREE.Vector3(...(p.emitterOffset ?? [0, 0, 0])) },
       uSprite: { value: texture },
       ...(p.flow ? {
-        uFlow: { value: flow },
+        uFlow: { value: auxiliary },
         uFlowRateAndStrength: { value: new THREE.Vector2(p.flow.speed, p.flow.strength) },
+      } : {}),
+      ...(p.noise ? {
+        uNoise: { value: auxiliary },
+        uNoiseParams: { value: new THREE.Vector3(...p.noise.scroll, p.noise.scale) },
       } : {}),
       uFrameRects: { value: frameTex },
       uFrameCount: { value: p.frames.length },
@@ -487,6 +474,6 @@ export function makeParticleMaterial(
     depthWrite: false,
     side: THREE.DoubleSide,
   })
-  if (p.flow) bindFlowClock(material, p)
+  if (material.defines.RATE_CLOCK) bindRateClock(material, p)
   return material
 }
