@@ -121,15 +121,26 @@ Prometheus 每 15 秒评估 `wotb-production-anomalies`。当两个预期业务 
 | WotbBackendHighLatency | p95 >2 秒，同口径至少 20 次请求，持续 5 分钟 | 核对 histogram bucket。缺失或覆盖不足时，p95 无法判断。 |
 | WotbAiQueuePressure | 同一抓取目标队列深度与工作中任务数均 >0，持续 5 分钟 | 代表积压持续存在。排查 worker 完成速率与依赖延迟。 |
 
-**受管任务。** 从经审查的 Git 提交装载 `deploy/observability/production-health/`。在 DSH 内部任务登记该提交、官方 MCP 版本及安装摘要，任务入口是固定的 Linux 命令。运行时使用 Python 3.11 或更高版本，工作目录和程序由维护者管理，运行账号只写自己的状态目录与内部报告目的地。用现有 DSH 定时器每 5 分钟运行一次，单实例，60 秒超时，错过的轮次直接跳过。标准输出是一条 JSON，非零退出或超时应报告调查不可用。报告保存期限沿用已有内部目的地的短期策略。
+**受管任务。** 从经审查的 Git 提交装载 `deploy/observability/production-health/`。在 DSH 内部任务登记该提交、官方 MCP 版本及安装摘要，任务入口是固定的 Linux 命令。运行时使用 Python 3.11 或更高版本，工作目录和程序由维护者管理，运行账号只写自己的状态目录与内部报告目的地。用一个私有定时器每 5 分钟运行一次，单实例，60 秒超时，错过的轮次直接跳过。标准输出是一条 JSON，非零退出或超时应报告调查不可用。报告保存期限沿用已有内部目的地的短期策略。
 
 ```sh
-python3 investigate.py --state-dir /var/lib/wotb-health
+python3 investigate.py --state-dir /var/lib/wotb-health/state
 ```
+
+**systemd 装载。** 没有独立 DSH 调度平台时使用同目录的单实例模板。安装要求 Linux x86-64、systemd 255、IPv4、本机 DNS 存根和 cgroup BPF。不要同时启用两套调度。
+
+1. 将 `investigate.py`、`health_contract.py`、`grafana_mcp.py`、`openai_analysis.py`、`mcp-tools.yml` 和已校验的 `mcp-grafana` 安装至 root 管理的 `/opt/wotb-health/`，仅二进制需要执行权限。登记来源提交并逐文件核对 SHA-256。
+2. 以 0700 创建 `/etc/wotb-health/`。对 Grafana Viewer 令牌与专用 OpenAI Key 分别使用 `systemd-creds encrypt --with-key=host --name=名称 - 输出路径`，通过受保护的标准输入注入。名称分别为 `grafana` 和 `openai`，同名文件加 `.cred` 后缀，权限 0600。换机需重新注入。轮换时先验证新令牌，切换后撤销旧令牌。缺失指定的加密凭据可能阻止 systemd 启动。仅保留确定性功能时一并移除单元内 OpenAI 的 LoadCredentialEncrypted 和 Environment 两行。
+3. 将 `wotb-health.service` 和 `wotb-health.timer` 安装到 `/etc/systemd/system/`，`journald@wotb-health.conf` 安装到 `/etc/systemd/`。执行 `systemd-analyze verify /etc/systemd/system/wotb-health.{service,timer}` 和 `systemctl daemon-reload`。任务使用动态用户和独立的私有状态子目录，拒绝直接访问 Docker socket、回环及私网数据源，DNS 例外为 127.0.0.53。验证网络限制生效后，先执行 `systemctl start wotb-health.service` 并核对报告。
+4. 完成下文演练后执行 `systemctl enable --now wotb-health.timer`。用 `systemctl list-timers wotb-health.timer` 查下一轮，用 `journalctl --namespace=wotb-health -u wotb-health.service -o cat` 查内部报告。日志按天轮转，保留目标为 7 天、32 MiB，禁用 syslog 转发。启动失败另查系统日志。停用时执行 `systemctl disable --now wotb-health.timer` 并停止在途服务。
+
+**模型判断。** 仅当配置 `WOTB_HEALTH_OPENAI_KEY_FILE` 且本轮有新调查时，将最多三个告警合并为一次 [OpenAI Responses 结构化输出](https://developers.openai.com/api/docs/guides/structured-outputs) 请求。仅传固定告警字段、窗口、阈值、数值、普通事件分类计数、版本核验状态计数及缺口。排队信号先按同一抓取目标配对等待数和执行数，再移除目标标识。缺失、重复或目标集合不一致时不发送该组数值。实测未见同一目标同时满足两个条件时也标记证据缺口。原始日志、主机标识、revision 和 digest 留在内部。固定模型 `gpt-4.1-mini-2025-04-14`，关闭工具和响应存储，禁止重定向与重试。模型不能触发查询或修复。
+
+每轮请求体上限 8192 字节，最多 1200 个输出 token，子进程限时 15 秒，剩余时间不足 17 秒时跳过。持锁在发送前记账，同一状态目录滚动 24 小时最多 12 次尝试，失败也计入。不要清空 `model-attempts.json` 重置配额。项目级费用预算由 OpenAI 项目管理员另行管理。报告的 `model.status` 记录耗尽、拒绝、超时或响应异常，成功时附输入与输出 token 数。各项 `model_analysis` 是供人工核对的建议，有证据缺口时仅接受低置信度。模型失败保留确定性报告和冷却状态，不把建议作为执行指令。
 
 Linux x86-64 运行环境使用官方 v2.4.0 的 `mcp-grafana_Linux_x86_64.tar.gz`，归档 SHA-256 为 `6758ec29de0c300f662a4c74682048e7ab34722515296095928dd0d9c9bfc01f`。先校验归档，再由维护者解压并设置只读安装路径。每次启动调查都核对可执行文件摘要、协议版本和实际工具清单。[官方发行包](https://github.com/grafana/mcp-grafana/releases/tag/v2.4.0)
 
-为专用 Grafana Viewer 服务账户创建只读令牌，放入仅可信任务账号可读的凭据文件。为任务配置 `WOTB_HEALTH_TOKEN_FILE`、`WOTB_HEALTH_GRAFANA_URL` 和 `WOTB_HEALTH_MCP_BINARY`。Grafana 连接使用私有路由和受信 TLS 或本机出口。调查器以 stdio 启动固定的官方 MCP，允许的工具只有 `query_prometheus` 和 `query_loki_logs`。生产 datasource UID 分别为 `prometheus` 和 `loki`。模型只消费投影后的 JSON，在其执行环境关闭 shell、网络、文件访问与 MCP 工具。启动前从模型运行环境核对上述限制，尤其是原始 Grafana 路由与 Loki；普通 Grafana Viewer 在其他客户端仍可能查询整个单租户数据源，因此令牌和对应网络访问必须留在可信桥侧。私有运行环境无法提供边界时，调度保持关闭。
+为专用 Grafana Viewer 服务账户创建只读令牌，放入仅可信任务账号可读的凭据文件。为任务配置 `WOTB_HEALTH_TOKEN_FILE`、`WOTB_HEALTH_GRAFANA_URL` 和 `WOTB_HEALTH_MCP_BINARY`。Grafana 使用固定的受信 HTTPS 地址，隔离演练可走回环 HTTP。调查器以 stdio 启动固定的官方 MCP，允许的工具只有 `query_prometheus` 和 `query_loki_logs`。生产 datasource UID 分别为 `prometheus` 和 `loki`。模型只消费投影后的 JSON，在其执行环境关闭 shell、网络、文件访问与 MCP 工具。启动前从模型运行环境核对上述限制，尤其是原始 Grafana 路由与 Loki；普通 Grafana Viewer 在其他客户端仍可能查询整个单租户数据源，因此令牌和对应网络访问必须留在可信桥侧。私有运行环境无法提供边界时，调度保持关闭。
 
 **读取与报告。** 第一个数据查询固定为 `ALERTS{alertstate="firing"}`，由可信桥直接调用 Grafana 的 Prometheus 数据源 instant API。官方 MCP v2.4.0 会为原生空向量额外读取标签，使用固定首查可以保证空告警只向数据源发出一次读取。后续证据通过 stdio MCP 取得。Loki 的索引开销预检和空结果统计使用相同的流选择器与时间窗，共享该次证据读取的 5 秒时限。空向量返回 `no_alerts`。认证、超时及协议错误返回 `monitor_unavailable`。当报告为空时还要关注独立的规则组与抓取健康检查。未知告警登记稳定指纹供维护者与内部告警列表核对。每轮最多深查三个告警，每个最多两次指标读取、一次普通事件读取和一次实例版本读取。默认回看 15 分钟，上限 30 分钟。每次读取上限 5 秒。日志最多 50 条，投影上限 16 KiB。报告中的 target 是脱敏抓取目标标识。Business API 和 AI 部署在各自的部署锁内等待就绪，再核对运行容器的 image ID、镜像仓库 RepoDigest 和内置 BUILD_COMMIT。应用通过只读挂载的 `/run/wotb/deployment-facts/<hostname>.properties` 核对进程身份并输出 `wotb_deployment_timestamp_seconds`，同一容器重复验证保留原部署时间。版本列出每个可观察实例的部署时间、观测时间、revision、digest 和来源。抓取过期、身份缺失或冲突时查部署 owner；混合版本按实例核查。时间接近一次发布仅提供调查线索。
 
