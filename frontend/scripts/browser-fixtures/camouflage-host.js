@@ -8,6 +8,26 @@ function bonesOf(model) {
   return bones
 }
 
+function skinsOf(model) {
+  const meshes = []
+  model.traverse(node => { if (node.isSkinnedMesh) meshes.push(node) })
+  return meshes
+}
+
+// A mesh can be rebound without changing a single node in the visible tree.
+// Retain ordered bone identities, but copy the mutable bind transforms.
+function bindingOf(mesh) {
+  const { skeleton, bindMode } = mesh
+  const bones = skeleton.bones.slice()
+  const inverses = skeleton.boneInverses.map(matrix => matrix.clone())
+  const bind = mesh.bindMatrix.clone(), inverse = mesh.bindMatrixInverse.clone()
+  return current => current === mesh && current.skeleton === skeleton && current.bindMode === bindMode
+    && bind.equals(current.bindMatrix) && inverse.equals(current.bindMatrixInverse)
+    && bones.length === skeleton.bones.length && inverses.length === skeleton.boneInverses.length
+    && bones.every((bone, i) => bone === skeleton.bones[i])
+    && inverses.every((matrix, i) => matrix.equals(skeleton.boneInverses[i]))
+}
+
 function snapshot(bones) {
   return bones.map(node => {
     const pose = [...node.position.toArray(), ...node.quaternion.toArray(), ...node.scale.toArray()]
@@ -87,11 +107,14 @@ async function observe({ tank, state, key, input }, { channels, ...preview }, tu
     if (!model.visible) throw new Error('Preview did not resume')
     verify(turn ? 'reveal' : 'rest')
     const reveal = snapshot(bones)
+    const skins = skinsOf(model)
     if (hooks.atReveal) {
+      const bindings = skins.map(bindingOf)
       const check = () => {
-        const current = bonesOf(model)
+        const current = bonesOf(model), meshes = skinsOf(model)
         if (host.getVisualModel() !== model || model.parent !== scene || !model.visible
             || current.length !== bones.length || current.some((bone, i) => bone !== bones[i])
+            || meshes.length !== bindings.length || bindings.some((matches, i) => !matches(meshes[i]))
             || changed(reveal, snapshot(current))) {
           throw new Error('Camouflage isolation lost while paused ' + preview.file)
         }
@@ -105,7 +128,7 @@ async function observe({ tank, state, key, input }, { channels, ...preview }, tu
     show(input.early)
     verify('rest')
     if (changed(early, snapshot(bones))) throw new Error('Rewind changed the earlier pose ' + preview.file)
-    return { start, early, reveal, later, partial: result.paint === 'unsupported' }
+    return { start, early, reveal, later, skinnedMeshes: skins.length, partial: result.paint === 'unsupported' }
   } finally {
     host.dispose()
   }
@@ -114,7 +137,8 @@ async function observe({ tank, state, key, input }, { channels, ...preview }, tu
 function compareSession(reference, actual, file) {
   // Only compare snapshots from the same release and the same input history.
   const phases = ['start', 'early', 'reveal', 'later']
-  if (actual.partial !== reference.partial || phases.some(phase => changed(reference[phase], actual[phase]))) {
+  if (actual.partial !== reference.partial || actual.skinnedMeshes !== reference.skinnedMeshes
+      || phases.some(phase => changed(reference[phase], actual[phase]))) {
     throw new Error('Camouflage isolation drift ' + file)
   }
 }
@@ -139,7 +163,8 @@ async function measure(sample, side, peer, baseline) {
   if (changed(still.start, turned.start) || changed(still.start, hidden.start)) throw new Error('Initial pose drift')
   compareSession(turned, hidden, preview.file)
   return {
-    isolationChecks, partial: still.partial, bones: still.start.length, turretChannels: preview.channels.length,
+    isolationChecks, skinnedMeshes: hidden.skinnedMeshes, partial: still.partial,
+    bones: still.start.length, turretChannels: preview.channels.length,
     neutralMotion: still.start.length ? { early: changed(still.start, still.early), later: changed(still.start, still.later) } : null,
     angleResponse: still.start.length ? changed(still.reveal, turned.reveal) : null,
     revealMatched: still.start.length ? true : null, rewindMatched: still.start.length ? true : null,

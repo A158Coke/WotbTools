@@ -6,7 +6,7 @@ import { Document, NodeIO } from '@gltf-transform/core'
 import { afterEach, expect, it, vi } from 'vitest'
 import { compareCamouflageHost, namedCamouflageChanges } from './verify-camouflage-host.mjs'
 
-import { Bone, Group } from 'three'
+import { Bone, Float32BufferAttribute, Group, Skeleton, SkinnedMesh, Uint16BufferAttribute, Vector3 } from 'three'
 import { createAppearanceScene } from '../src/scene/tankViewer/appearanceScene.ts'
 import { measureCamouflageHost, poseChecker } from './browser-fixtures/camouflage-host.js'
 
@@ -54,18 +54,32 @@ it('compares explicit state names and tank presets even if the scene indices mov
 // Keep a visible peer alive while loading, seeking and disposing the other
 // release. A transient write that is undone on the next tick must still fail.
 function hosts(fault) {
-  const live = new Set()
+  const live = new Set(), meshes = new Map(), vertices = []
   let peak = 0
   vi.mocked(createAppearanceScene).mockImplementation(deps => {
     const model = new Group(), bone = new Bone()
-    model.add(bone)
+    const mesh = new SkinnedMesh(), second = new Bone()
+    mesh.geometry.setAttribute('position', new Float32BufferAttribute([0, 0, 0], 3))
+    mesh.geometry.setAttribute('skinIndex', new Uint16BufferAttribute([0, 0, 0, 0], 4))
+    mesh.geometry.setAttribute('skinWeight', new Float32BufferAttribute([1, 0, 0, 0], 4))
+    model.add(bone, second, mesh)
+    mesh.bind(new Skeleton([bone, second]))
+    meshes.set(bone, mesh)
     deps.getScene().add(model)
     const peer = [...live][0]
+    const paused = meshes.get(peer)
+    function rebind() {
+      const x = () => paused.applyBoneTransform(0, new Vector3()).x
+      const before = x()
+      paused.skeleton.bones[0] = bone
+      vertices.push([before, x(), peer.position.x])
+    }
     live.add(bone)
     peak = Math.max(peak, live.size)
     return {
       async select() {
         if (peer && fault === 'load') peer.position.z = 1
+        if (peer && fault === 'order') paused.skeleton.bones.reverse()
         return {}
       },
       getVisualModel: () => model,
@@ -73,12 +87,21 @@ function hosts(fault) {
         if (peer && fault === 'load') peer.position.z = 0
         model.visible = deps.paintAllowed()
         bone.position.set(time + (time >= 1 ? deps.getTurretDeg() : 0), 0, 0)
+        model.updateMatrixWorld(true)
+        if (peer && fault === 'skin' && time === 1.1) rebind()
         if (peer && fault === 'seek') peer.position.z = time === 1.1 ? 1 : 0
         if (peer && fault === 'shared') bone.position.z = peer.position.x
         if (!peer && live.size === 1 && peak === 2 && fault === 'resume' && time === 8) bone.position.z = 1
       },
       dispose() {
         live.delete(bone)
+        meshes.delete(bone)
+        mesh.skeleton.dispose()
+        mesh.geometry.dispose()
+        mesh.material.dispose()
+        if (peer && fault === 'skin-dispose') rebind()
+        if (peer && fault === 'remove-mesh') paused.removeFromParent()
+        if (peer && fault === 'inverse') paused.skeleton.boneInverses[0].makeTranslation(1, 0, 0)
         if (peer && fault === 'dispose') peer.position.z = 1
         if (peer && fault === 'replace') peer.parent.add(peer.clone()).remove(peer)
         if (peer && fault === 'detach') peer.parent.removeFromParent()
@@ -87,21 +110,32 @@ function hosts(fault) {
   })
   const input = { start: 0, early: .3, turn: .5, hidden: 1.1, reveal: 2.25, later: 8, angleDeg: -100 }
   const preview = { channels: [], file: 'paint.glb' }
+  if (fault === 'skin' || fault === 'skin-dispose') input.angleDeg = 0
   const run = () => measureCamouflageHost({ tank: 7, key: 'x', state: 'battle', input, previous: preview, candidate: preview })
-  return { run, live, peak: () => peak }
+  return { run, live, vertices, peak: () => peak }
 }
 
 it('keeps each release live through the other release’s load, seeks and disposal', async () => {
   const { run, live, peak } = hosts()
   const pair = await run()
   expect(peak()).toBe(2)
-  for (const result of [pair.previous, pair.candidate]) expect(result.isolationChecks).toBe(7)
+  for (const result of [pair.previous, pair.candidate]) {
+    expect(result).toMatchObject({ isolationChecks: 7, skinnedMeshes: 1 })
+  }
   expect(live.size).toBe(0)
 })
 
-it.each(['load', 'seek', 'shared', 'dispose', 'resume', 'replace', 'detach'])('detects cross-release interference on %s', async fault => {
+it.each(['load', 'seek', 'shared', 'dispose', 'resume', 'replace', 'detach', 'order', 'remove-mesh', 'inverse'])('detects cross-release interference on %s', async fault => {
   const { run, live } = hosts(fault)
   await expect(run()).rejects.toThrow(/isolation/i)
+  expect(live.size).toBe(0)
+})
+
+it.each([['skin', 1.1], ['skin-dispose', .3]])('rejects a changed weighted vertex on %s', async (fault, x) => {
+  const { run, live, vertices } = hosts(fault)
+  await expect(run()).rejects.toThrow(/isolation/i)
+  // The original bone stays at 2.25 even as the rendered vertex follows the other instance.
+  expect(vertices).toEqual([[2.25, x, 2.25]])
   expect(live.size).toBe(0)
 })
 
