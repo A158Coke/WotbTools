@@ -6,7 +6,11 @@ import { Document, NodeIO } from '@gltf-transform/core'
 import { afterEach, expect, it, vi } from 'vitest'
 import { compareCamouflageHost, namedCamouflageChanges } from './verify-camouflage-host.mjs'
 
-import { poseChecker } from './browser-fixtures/camouflage-host.js'
+import { Bone, Group } from 'three'
+import { createAppearanceScene } from '../src/scene/tankViewer/appearanceScene.ts'
+import { measureCamouflageHost, poseChecker } from './browser-fixtures/camouflage-host.js'
+
+vi.mock('../src/scene/tankViewer/appearanceScene.ts', () => ({ createAppearanceScene: vi.fn() }))
 
 const render = vi.hoisted(() => vi.fn())
 vi.mock('./browser-attachment-rollout.mjs', () => ({ renderLocal: render }))
@@ -47,6 +51,69 @@ it('compares explicit state names and tank presets even if the scene indices mov
   expect(() => namedCamouflageChanges(old, next)).toThrow(/duplicate/)
 })
 
+// Keep a visible peer alive while loading, seeking and disposing the other
+// release. A transient write that is undone on the next tick must still fail.
+function hosts(fault) {
+  const live = new Set()
+  let peak = 0
+  vi.mocked(createAppearanceScene).mockImplementation(deps => {
+    const model = new Group(), bone = new Bone()
+    model.add(bone)
+    deps.getScene().add(model)
+    const peer = [...live][0]
+    live.add(bone)
+    peak = Math.max(peak, live.size)
+    return {
+      select: async () => ({}),
+      getVisualModel: () => model,
+      show(time) {
+        model.visible = deps.paintAllowed()
+        bone.position.set(time + (time >= 1 ? deps.getTurretDeg() : 0), 0, 0)
+        if (peer && fault === 'seek') peer.position.z = time === 1.1 ? 1 : 0
+        if (peer && fault === 'shared') bone.position.z = peer.position.x
+        if (!peer && live.size === 1 && peak === 2 && fault === 'resume' && time === 8) bone.position.z = 1
+      },
+      dispose() {
+        live.delete(bone)
+        if (peer && fault === 'dispose') peer.position.z = 1
+        if (peer && fault === 'replace') peer.parent.add(peer.clone()).remove(peer)
+        if (peer && fault === 'detach') peer.parent.removeFromParent()
+      },
+    }
+  })
+  const input = { start: 0, early: .3, turn: .5, hidden: 1.1, reveal: 2.25, later: 8, angleDeg: -100 }
+  const preview = { channels: [], file: 'paint.glb' }
+  const run = () => measureCamouflageHost({ tank: 7, key: 'x', state: 'battle', input, previous: preview, candidate: preview })
+  return { run, live, peak: () => peak }
+}
+
+it('keeps each release live through the other release’s load, seeks and disposal', async () => {
+  const { run, live, peak } = hosts()
+  const pair = await run()
+  expect(peak()).toBe(2)
+  for (const result of [pair.previous, pair.candidate]) expect(result.isolationChecks).toBeGreaterThan(1)
+  expect(live.size).toBe(0)
+})
+
+it.each(['seek', 'shared', 'dispose', 'resume', 'replace', 'detach'])('detects cross-release interference on %s', async fault => {
+  const { run, live } = hosts(fault)
+  await expect(run()).rejects.toThrow(/isolation/i)
+  expect(live.size).toBe(0)
+})
+
+it('accepts a signed angle without changing the default or guessing invalid inputs', async () => {
+  const { root, candidate } = await packages()
+  render.mockImplementation(([sample]) => {
+    expect(sample.input.angleDeg).toEqual(-100)
+    return [{ previous: {}, candidate: {} }]
+  })
+  expect((await compareCamouflageHost(root, candidate, -100)).syntheticInput.angleDeg).toBe(-100)
+  for (const angle of [181, -181, NaN, Infinity, '0']) {
+    await expect(compareCamouflageHost(root, candidate, angle)).rejects.toThrow('Invalid turret angle')
+  }
+  expect(render).toHaveBeenCalledTimes(1)
+})
+
 async function packages() {
   const root = mkdtempSync(join(tmpdir(), 'paint-host-'))
   roots.push(root)
@@ -84,6 +151,7 @@ it('keeps the two bodies separate and retains the review decision for any observ
   })
   const report = await compareCamouflageHost(root, candidate)
   expect(report.status).toBe('review')
+  expect(report.syntheticInput.angleDeg).toBe(120)
   expect(report.rows[0]).toMatchObject({
     state: 'battle', previous: { partial: false }, candidate: { partial: true, host: { angleResponse: 9 } },
   })

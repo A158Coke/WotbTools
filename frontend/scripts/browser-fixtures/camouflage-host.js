@@ -2,6 +2,12 @@ import * as THREE from 'three'
 import { createAppearanceScene } from '../../src/scene/tankViewer/appearanceScene.ts'
 import { disposeObject3D } from '../../src/scene/materialDispose.ts'
 
+function bonesOf(model) {
+  const bones = []
+  model.traverse(node => { if (node.isBone) bones.push(node) })
+  return bones
+}
+
 function snapshot(bones) {
   return bones.map(node => {
     const pose = [...node.position.toArray(), ...node.quaternion.toArray(), ...node.scale.toArray()]
@@ -42,7 +48,7 @@ export function poseChecker(bones, checks) {
   }
 }
 
-async function observe({ tank, state, key, input }, { channels, ...preview }, turn, hide) {
+async function observe({ tank, state, key, input }, { channels, ...preview }, turn, hide, hooks = {}) {
   const scene = new THREE.Scene()
   const base = new THREE.Group()
   scene.add(base)
@@ -51,35 +57,50 @@ async function observe({ tank, state, key, input }, { channels, ...preview }, tu
     getScene: () => scene, getTank: () => base, getTankId: () => tank, getTurretDeg: () => angle,
     paintAllowed: () => visible, garageAllowed: () => false, disposeDetachedModel: disposeObject3D,
   })
+  function show(at) {
+    host.show(at)
+    hooks.onStep?.()
+  }
   try {
     const paint = { key, names: {}, kind: [], presets: { [tank]: { preview } } }
     const result = await host.select({ tankId: tank, paint, paintState: state, attachment: null, garage: null })
     if (result.paint === 'error') throw new Error('Camouflage load failed ' + preview.file)
-    host.show(input.start)
+    show(input.start)
     const model = host.getVisualModel()
     if (!model || model === base || !model.visible) throw new Error('Missing selected preview ' + preview.file)
-    const bones = []
-    model.traverse(node => { if (node.isBone) bones.push(node) })
+    const bones = bonesOf(model)
     const verify = poseChecker(bones, channels)
     verify('rest')
     const start = snapshot(bones)
-    host.show(input.early)
+    show(input.early)
     verify('rest')
     const early = snapshot(bones)
     angle = turn ? input.angleDeg : 0
     visible = !hide
-    host.show(input.turn)
-    host.show(input.hidden)
+    show(input.turn)
+    show(input.hidden)
     if (model.visible !== visible) throw new Error('Preview visibility drift')
     visible = true
-    host.show(input.reveal)
+    show(input.reveal)
     if (!model.visible) throw new Error('Preview did not resume')
     verify(turn ? 'reveal' : 'rest')
     const reveal = snapshot(bones)
-    host.show(input.later)
+    if (hooks.atReveal) {
+      const check = () => {
+        const current = bonesOf(model)
+        if (host.getVisualModel() !== model || model.parent !== scene || !model.visible
+            || current.length !== bones.length || current.some((bone, i) => bone !== bones[i])
+            || changed(reveal, snapshot(current))) {
+          throw new Error('Camouflage isolation lost while paused ' + preview.file)
+        }
+      }
+      await hooks.atReveal(check)
+      check() // The peer has now been disposed, before this host updates again.
+    }
+    show(input.later)
     verify(turn ? 'later' : 'rest')
     const later = snapshot(bones)
-    host.show(input.early)
+    show(input.early)
     verify('rest')
     if (changed(early, snapshot(bones))) throw new Error('Rewind changed the earlier pose ' + preview.file)
     return { start, early, reveal, later, partial: result.paint === 'unsupported' }
@@ -88,16 +109,34 @@ async function observe({ tank, state, key, input }, { channels, ...preview }, tu
   }
 }
 
-async function measure(sample, preview) {
-  // Never compare bone indices across releases. Run three fresh sessions
-  // of one asset with exactly one change to the supplied host history.
-  const still = await observe(sample, preview, false, false)
+function compareSession(reference, actual, file) {
+  // Only compare snapshots from the same release and the same input history.
+  const phases = ['start', 'early', 'reveal', 'later']
+  if (actual.partial !== reference.partial || phases.some(phase => changed(reference[phase], actual[phase]))) {
+    throw new Error('Camouflage isolation drift ' + file)
+  }
+}
+
+async function measure(sample, side, peer, baseline) {
+  const preview = sample[side], still = baseline[side]
   const turned = await observe(sample, preview, true, false)
-  const hidden = await observe(sample, preview, true, true)
+  let isolationChecks = 0
+  const hidden = await observe(sample, preview, true, true, {
+    async atReveal(check) {
+      // The peer runs on its own clock, without the paused host's turret turn.
+      const other = await observe(sample, sample[peer], false, false, {
+        onStep() {
+          check()
+          isolationChecks++
+        },
+      })
+      compareSession(baseline[peer], other, sample[peer].file)
+    },
+  })
   if (changed(still.start, turned.start) || changed(still.start, hidden.start)) throw new Error('Initial pose drift')
-  if (changed(turned.reveal, hidden.reveal)) throw new Error('Hidden observation lost ' + preview.file)
+  compareSession(turned, hidden, preview.file)
   return {
-    partial: still.partial, bones: still.start.length, turretChannels: preview.channels.length,
+    isolationChecks, partial: still.partial, bones: still.start.length, turretChannels: preview.channels.length,
     neutralMotion: still.start.length ? { early: changed(still.start, still.early), later: changed(still.start, still.later) } : null,
     angleResponse: still.start.length ? changed(still.reveal, turned.reveal) : null,
     revealMatched: still.start.length ? true : null, rewindMatched: still.start.length ? true : null,
@@ -105,5 +144,12 @@ async function measure(sample, preview) {
 }
 
 export async function measureCamouflageHost(sample) {
-  return { previous: await measure(sample, sample.previous), candidate: await measure(sample, sample.candidate) }
+  const baseline = {
+    previous: await observe(sample, sample.previous, false, false),
+    candidate: await observe(sample, sample.candidate, false, false),
+  }
+  return {
+    previous: await measure(sample, 'previous', 'candidate', baseline),
+    candidate: await measure(sample, 'candidate', 'previous', baseline),
+  }
 }
