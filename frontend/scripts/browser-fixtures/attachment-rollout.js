@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { modelJoints } from './preview-joints.js'
 import { verifySpeedPreview } from './attachment-speed.js'
 import { verifySocketWinds, verifyParticleBranches } from './attachment-particle-branches.js'
 import { verifyEffectCues, verifyRateBirths, verifyTimedBirths } from './particle-birth-audit.js'
@@ -330,16 +331,6 @@ function verifyGarage(renderer, view, camera, model, sample) {
   const repeat = pixels(1.5)
   if (first.some((v, i) => v !== repeat[i])) throw new Error('车库倒带像素不一致 ' + id)
   return { id, checks, moving: moving.length, submitted: drawn.size, changed: first.some((v, i) => v !== later[i]) }
-}
-
-function modelJoints(model) {
-  const joints = new Map()
-  model.traverse(node => {
-    if (!node.isBone) return
-    const name = node.userData.name
-    joints.set(name, joints.has(name) ? null : node)
-  })
-  return joints
 }
 
 async function verifyMotionPoses(view, model, sample, label) {

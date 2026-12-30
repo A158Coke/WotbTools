@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { verifyPreviewDelays } from './verify-preview-delays.mjs'
 import { verifyRateOwners, verifyRateRegistrations } from './verify-attachment-rates.mjs'
 import { NodeIO } from '@gltf-transform/core'
 import { verifyIgnoredActions, verifyParticleTargets } from './verify-ignored-actions.mjs'
@@ -123,6 +124,7 @@ async function inspectPackage(files, readFile) {
       const sparse = verifyRateOwners(json, true)
       for (const [scene, { part, state, references: registrations }] of references) {
         const selected = json.scenes[scene ?? json.scene ?? 0]
+        verifyPreviewDelays(json, selected, registrations, readFile)
         await verifyRateRegistrations(registrations, selected.extras, json, doc.resources, sparse.get(selected))
         recordSupport(verified, selected.extras?.wotbPreviewSupport, part, state, file, scene ?? json.scene ?? 0)
         for (const action of verifyIgnoredActions(selected.extras?.wotbPreviewSupport, readFile)) {
