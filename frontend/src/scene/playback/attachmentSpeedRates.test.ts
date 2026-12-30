@@ -1,5 +1,6 @@
 import * as THREE from 'three'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import * as draws from './attachmentParticleBirths.js'
 import { speedWindows, type SpeedHistory } from './attachmentSpeedRates.js'
 import { buildAmbientParticles, buildParticleGeometry } from './ambientParticles.js'
 import { applyMapEffects } from './mapEffectClock.js'
@@ -43,6 +44,63 @@ it('requires actual inputs and refuses malformed, mixed and oversized schedules'
   const missing = await setupParticleEffects(scene().scene, scene().parser as never)
   expect(missing?.partial).toBe(true)
   expect(missing?.roots).toHaveLength(0)
+})
+
+it('does not interpret holes in the history or a sample as observations', () => {
+  for (const missing of [Array(1), [[0, 5], ...Array(1)], [Array(2)], [Object.assign(Array(2), { 0: 0 })], [[0, 5], Array(2)]]) {
+    expect(speedWindows(manifest, missing as SpeedHistory).size).toBe(0)
+  }
+})
+
+it('matches the step clock at the full window limit, including jitter, rollover and backward jumps', () => {
+  const times = [0, 436 / 60, 7.5, 7.6, 7.59, 11, 1000, 1024, adjacent(1024, 1n),
+    2048, 1536, 1024, 0, 1023, -1, 1023, 2048, 600, 8.2]
+  for (const time of [8, 20, 1000, 1024, 1024 + 480 / 60]) {
+    times.push(adjacent(time, -1n), time, adjacent(time, 1n))
+  }
+  for (const [value, spread, speed] of [[11.3, 11.3, -25], [0, 59, 10], [60, 0, 50], [1, 1, 0],
+    [0, 40, Number.MIN_VALUE], [31, 19, 37.5]]) {
+    const layers = [{ ...row, birthWindow: [7.263, 1024], duration: 1024,
+      count: Math.max(1, value), countVariation: spread,
+      countSegments: { keys: [[0, value, 0, 0]], hold: [0] },
+      countVariationSegments: { keys: [[0, spread, 0, 0]], hold: [0] } }]
+    function collect(history: SpeedHistory) {
+      const [[entry, plan]] = speedWindows({ schema: 1, layers }, history)
+      const built = buildParticleGeometry(entry, plan.initial)
+      let first = -1
+      const sample = plan.bind(built.geometry, ordinal => { first = ordinal; built.refill(ordinal) })
+      try {
+        return times.map(t => {
+          const phase = sample(t), size = built.geometry.instanceCount
+          const attributes = Object.values(built.geometry.attributes).map(a => a.array.slice(0, size * a.itemSize))
+          return [phase, size, size ? first : null, attributes]
+        })
+      } finally {
+        built.geometry.dispose()
+      }
+    }
+    // A second, later observation keeps the sequential reference in use.
+    expect(collect([[0, speed]])).toEqual(collect([[0, speed], [3000, 0]]))
+  }
+})
+
+it('does not replay the full random stream when seeking between steady cycles', () => {
+  const layer = { ...row, countVariation: 10, countVariationSegments: { keys: [[0, 10, 0, 0]], hold: [0] } }
+  const [[, plan]] = speedWindows({ schema: 1, layers: [layer] }, [[0, 25]])
+  const geometry = new THREE.InstancedBufferGeometry()
+  const sample = plan.bind(geometry, () => {})
+  sample(1000)
+  const calls = vi.spyOn(draws, 'hash')
+  try {
+    sample(1900)
+    expect(geometry.instanceCount).toBe(plan.initial.length)
+    // One total plus at most 16 bisections per slot. Each lookup
+    // adds at most 15 draws to a cached block prefix.
+    expect(calls.mock.calls.length).toBeLessThanOrEqual(15 * (1 + 16 * plan.initial.length))
+  } finally {
+    calls.mockRestore()
+    geometry.dispose()
+  }
 })
 
 it('never instantiates a speed envelope on a child or moving bone', async () => {
