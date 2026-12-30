@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
+import { auditLookups } from './verify-scenario-lookups.mjs'
 import { openPreviewPackage } from './verify-scene-assets.mjs'
 import { loadPinnedReplayWasm } from './pinned-replay-wasm.mjs'
 
@@ -12,8 +13,7 @@ const channels = new Map([
   ['MotionUpdateSpeed', 'rate'], ['MotionResume', 'resume'], ['MotionSetFrame', 'frame'], ['RotateAroundAxis', 'rotation'],
 ])
 
-function readInputs(root) {
-  const pack = openPreviewPackage(root)
+function readInputs(pack) {
   const index = pack.verified('effects/index.json')
   const scenes = Object.create(null)
   for (const { sceneData } of Object.values(JSON.parse(index).scenes)) {
@@ -256,7 +256,8 @@ function tally(rows) {
 }
 
 export async function auditScenarios(repo, root, fixtures, server) {
-  const input = readInputs(root)
+  const pack = openPreviewPackage(root)
+  const input = readInputs(pack)
   const { probeScenarioHost } = await server.ssrLoadModule('/src/scene/playback/scenarioHost.ts')
   const { createScenarioTrace } = await server.ssrLoadModule('/src/scene/playback/scenarioTrace.ts')
   const { hosts, unavailable } = await bindFixtures(repo, fixtures, input, probeScenarioHost)
@@ -274,6 +275,7 @@ export async function auditScenarios(repo, root, fixtures, server) {
   })))
   return {
     status: entries.rejected || bound.rejected || replays.rejected || unavailable.length ? 'review' : 'verified',
+    lookups: auditLookups(output, hosts, file => JSON.parse(pack.verified('effects/' + file))),
     effectsSha256: input.effectsSha256, unavailable,
     scenes: Object.keys(input.scenes).length, fixtures: fixtures.length, entries, bound, replays,
   }
