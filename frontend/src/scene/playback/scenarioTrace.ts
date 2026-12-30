@@ -155,7 +155,13 @@ function signedOwner(trace: Trace) {
   return id
 }
 
-type Clock = MotionClock & MotionCue & { direction?: number; offset: number; seek?: number; held?: boolean }
+type Clock = MotionClock & MotionCue & {
+  readonly componentRate: number
+  direction?: number
+  offset: number
+  seek?: number
+  held?: boolean
+}
 
 function clockAt(clock: Clock | undefined, time: number) {
   if (!clock) return null
@@ -187,7 +193,7 @@ function motionClocks(rows: Trace['motionClocks'], signed: number | undefined) {
     const [id, duration, playbackRate, rewindOnFinish] = row
     const clock = { duration, playbackRate, rewindOnFinish }
     check(Number.isSafeInteger(id) && !clocks.has(id) && validMotionClock(clock))
-    clocks.set(id, { ...clock, at: 0, offset: 0, repeats: 0 })
+    clocks.set(id, { ...clock, componentRate: playbackRate, at: 0, offset: 0, repeats: 0 })
   }
   return ({ target, value, channel, at }: Command) => {
     const prior = clocks.get(target)
@@ -206,7 +212,10 @@ function motionClocks(rows: Trace['motionClocks'], signed: number | undefined) {
       next.held = next.repeats === 0
       next.seek = at
     } else if (channel === 'rate') {
-      next.playbackRate = value
+      // MotionUpdateSpeed replaces the multiplier, not the component's
+      // authored rate. Keep the wire command unchanged for the event log.
+      next.playbackRate = prior.componentRate * value
+      check(Number.isFinite(next.playbackRate) && (value === 0 || next.playbackRate > 0))
     } else if (channel === 'motion') {
       if (next.seek === undefined || (!next.held && next.seek !== at)) next.offset = 0
       next.held = false

@@ -212,6 +212,12 @@ node frontend/scripts/verify-replay-checkpoints.mjs --scenario scene.sc2.json re
 
 本地核对 [Agent #118 的 f132ae7](https://github.com/fanypcd/WoT-Blitz-Agent/commit/f132ae7f9b1d20d32ccbb49c34c9afba70084794) 并与 [#117 的 1efec2b](https://github.com/fanypcd/WoT-Blitz-Agent/commit/1efec2bcc9777e77e78a741d3831351d68cc98b1) 合并试算。导出输入为 WGC Windows 11.22.0.30_7407179。消费端可单独部署，候选资源没有切换到生产数据集。动作字段、原生代码位置和执行边界见[上游资源契约](https://github.com/fanypcd/WoT-Blitz-Agent/blob/f132ae7f9b1d20d32ccbb49c34c9afba70084794/docs/attachment-action-queue.md)。
 
+### 组件倍率与调速命令
+
+离线 Scenario 的 `motionClocks` 提供组件基础倍率。每条 `MotionUpdateSpeed` 替换当前命令倍率，在调速前先按原速推进到该时刻。新的播放速度等于基础倍率乘以最新命令值。零倍率冻结当前帧，恢复时从该帧继续。原始命令值保留在事件记录中。负速和恢复仍只适用于下节明确绑定的反向片段。
+
+例如一个 16 秒的片段，组件倍率为 0.6499999761581421，同时收到 0.8999999761581421 倍的命令，其有效倍率为 0.5849999630451208。展示时钟到约 27.350429 秒才触发完成。后续选择若需要随机输入，缺失时继续标记受限。独立的 GLB 车库预览在导出时可将已证实的初始倍率折入 `wotbMotionClock`，播放该片段时只用一次。用 `scenarioTrace.test.ts` 复测暂停、连续调速和定位边界。
+
 ### 反向单次片段与恢复
 
 离线 `--scenario` 对带 `signedMotionOwners` 的结果额外核对来源摘要、独占的片段时钟和事件顺序。只有一个目标，绑定片段初始倍率为 1，结束不重绕。先由父级选择分支，再由同刻同名事件启动子级。独立旁支可以播放自己的动画。子级以负方向从零帧启动，之后每个闹钟都先变速再恢复。恢复不重新选择片段，不清空当前帧。到达端点后保持，只有方向反转才离开端点。没有标记的旧轨迹仍拒绝负速率和恢复命令。
