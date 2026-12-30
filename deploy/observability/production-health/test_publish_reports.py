@@ -70,3 +70,46 @@ class PublishTest(unittest.TestCase):
             self.assertEqual(push.call_args.args[0][0][0], str(NOW * 1000))
             self.assertEqual(publish(entries, int(state.read_text()), state), 0)
             self.assertEqual(push.call_count, 2)
+
+    def test_multi_hour_backfill_survives_partial_acceptance_and_lost_ack(self):
+        minute = 60 * 1_000_000
+        times = [NOW + i * minute for i in (0, 25, 30, 120, 125, 149, 210)]
+        entries = [entry(t, {"status": "no_alerts"}) for t in times]
+        for accepted in (1, 3):
+            with self.subTest(accepted=accepted), tempfile.TemporaryDirectory() as directory:
+                state = Path(directory, "last")
+                stored = set()
+                attempts = []
+
+                def loki(batch):
+                    stamps = [int(row[0]) // 1000 for row in batch]
+                    attempts.append(stamps)
+                    if stored and min(stamps) < max(stored) - 60 * minute:
+                        raise AssertionError("entry too far behind")
+                    if len(attempts) == 3:
+                        stored.update(stamps[:accepted])
+                        raise TimeoutError("lost ACK")
+                    stored.update(stamps)
+
+                with patch("publish_reports.push", side_effect=loki):
+                    with self.assertRaises(TimeoutError):
+                        publish(entries, 0, state)
+                    self.assertEqual(int(state.read_text()), times[2])
+                    self.assertEqual(publish(entries, int(state.read_text()), state), 4)
+                self.assertEqual(attempts, [times[:2], times[2:3], times[3:6], times[3:6], times[6:]])
+                self.assertEqual(stored, set(times))
+                self.assertEqual(int(state.read_text()), times[-1])
+
+    @patch("publish_reports.push")
+    def test_checkpoint_failure_stops_before_next_hour(self, push):
+        entries = [entry(t, {"status": "no_alerts"}) for t in (NOW, NOW + 7200_000_000)]
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory, "last")
+            with patch.object(Path, "replace", side_effect=OSError("interrupted")):
+                with self.assertRaises(OSError):
+                    publish(entries, 0, state)
+            push.assert_called_once()
+            self.assertFalse(state.exists())
+            self.assertEqual(publish(entries, 0, state), 2)
+            self.assertEqual(push.call_args_list[0], push.call_args_list[1])
+            self.assertEqual(push.call_count, 3)
