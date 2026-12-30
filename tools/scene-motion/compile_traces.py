@@ -65,5 +65,8 @@ def run(root, request):
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit("Expected the local effects directory and a JSON request on stdin")
-    result = run(Path(sys.argv[1]).resolve(strict=True), json.load(sys.stdin.buffer))
+    # Use the same decoder as the Agent CLI. A nonzero JSON token can
+    # already have become 0.0 before the host checks its float32 range.
+    from attachment_scenario_trace import _trace_float
+    result = run(Path(sys.argv[1]).resolve(strict=True), json.load(sys.stdin.buffer, parse_float=_trace_float))
     print(json.dumps(result, allow_nan=False))
