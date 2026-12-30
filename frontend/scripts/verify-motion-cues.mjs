@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { jointAddress } from './browser-fixtures/preview-joints.js'
 import { GLB_BUFFER } from '@gltf-transform/core'
 import { Quaternion } from 'three'
 
@@ -181,6 +182,30 @@ export function motionPoseSamples(doc, scene, record) {
     const period = extras?.wotbAttachmentRelayPeriod
     addTurretPoses(poses, driven, driver, clip, channels, cues, period, record)
     if (period) appendRelayPoses(poses, period, cues[0], clip.extras.wotbMotionClock, channels)
+    if (clip.extras?.wotbPreviewDelay) {
+      const start = cues[0].at, span = duration / playbackRate
+      const { skin } = clip.extras.wotbPreviewDelay
+      const { nodes, skins } = doc.json
+      const root = scene.nodes.findIndex(id => [id, ...(nodes[id].children ?? [])].some(child => nodes[child].skin === skin))
+      assert(root >= 0)
+      const keys = clip.channels.map(({ target }) => {
+        const i = skins[skin].joints.indexOf(target.node)
+        assert(i >= 0)
+        return jointAddress(root, i)
+      })
+      const scoped = channels.map((sample, i) => t => {
+        const [, property, value] = sample(t)
+        return [keys[i], property, value]
+      })
+      const bind = clip.channels.map(({ target }, i) => {
+        const node = doc.json.nodes[target.node]
+        const defaults = { translation: [0, 0, 0], scale: [1, 1, 1], rotation: [0, 0, 0, 1] }
+        const prop = { translation: 'position', rotation: 'quaternion', scale: 'scale' }[target.path]
+        return [keys[i], prop, node[target.path] ?? defaults[target.path]]
+      })
+      if (start > 0) poses.push({ at: start / 2, expected: bind })
+      for (const cycle of [0, 1, 3]) appendInterval(poses, scoped, start + cycle * span, span, 0, playbackRate)
+    }
     if (cues) {
       // The presence of a returning idle does not change unrelated timelines.
       if (exchange && !period && !restart) sampleExchange(poses, cues, channels, clip.extras.wotbMotionClock)

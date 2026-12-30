@@ -102,7 +102,7 @@ export function verifyIgnoredActions(proof, read) {
   return [action]
 }
 
-function sourceScene(proof, read) {
+export function sourceScene(proof, read) {
   assert(typeof proof.source === 'string' && proof.source.startsWith('~res:/') && proof.source.endsWith('.sc2'))
   const relative = proof.source.slice(6)
   assert(relative.split('/').every(s => s && s !== '.' && s !== '..' && !s.includes('\\')))
