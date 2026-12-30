@@ -1,4 +1,7 @@
 import * as THREE from 'three'
+import { verifyJointBurst } from './browser-fixtures/attachment-joint-burst.js'
+import { verifySparseMesh } from './browser-fixtures/attachment-sparse-mesh.js'
+import { verifyDetachedMesh } from './browser-fixtures/attachment-detached-mesh.js'
 import { verifyDetachedBurst } from './browser-fixtures/attachment-detached-burst.js'
 import { verifyPointGravity } from './shader-check-point-gravity.js'
 import { buildParticleGeometry } from '../src/scene/playback/ambientParticles.js'
@@ -206,6 +209,9 @@ export async function verifyRateFlow(renderer) {
     renderer.setRenderTarget(target)
     samples += await verifyPointGravity(renderer)
     samples += await verifyDetachedBurst(renderer)
+    samples += await verifyDetachedMesh(renderer)
+    samples += await verifySparseMesh(renderer)
+    samples += await verifyJointBurst(renderer)
     samples += verifyNoise(renderer, target, camera, surface)
     for (const [blend, strength] of [['alpha', 1.5], ['additive', .6]]) {
       const flow = { texture: 1, speed: 1.25, strength }

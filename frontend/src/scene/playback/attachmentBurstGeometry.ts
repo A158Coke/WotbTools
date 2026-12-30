@@ -15,6 +15,21 @@ export type DetachedBurst = {
   poses: number[][]
 }
 
+export function alignParticleCone(rotation: Quaternion, vector: Vector3, length = vector.length()) {
+  const { x, y, z } = vector
+  const radial = Math.hypot(x, y)
+  if (radial === 0) {
+    rotation.set(z < 0 ? 1 : 0, 0, 0, z < 0 ? 0 : 1)
+  } else {
+    // Rotate +Z onto the direction. Form the larger half-angle term
+    // from length + |z|, avoiding cancellation close to either pole.
+    const large = length + Math.abs(z)
+    const norm = Math.hypot(radial, large)
+    if (z >= 0) rotation.set(-y / norm, x / norm, 0, large / norm)
+    else rotation.set(-y / radial * (large / norm), x / radial * (large / norm), 0, radial / norm)
+  }
+}
+
 // The emitter rotates the cone before its parent joint rotates the whole
 // birth. A later pose cannot bend the trajectory of a detached particle.
 export function placeDetachedBirths(
@@ -35,18 +50,7 @@ export function placeDetachedBirths(
     }
     const length = vector.length()
     if (length <= 1e-6) throw new Error('Missing emission direction')
-    const { x, y, z } = vector
-    const radial = Math.hypot(x, y)
-    if (radial === 0) {
-      rotation.set(z < 0 ? 1 : 0, 0, 0, z < 0 ? 0 : 1)
-    } else {
-      // Rotate +Z onto the direction. Form the larger half-angle term
-      // from length + |z|, avoiding cancellation close to either pole.
-      const large = length + Math.abs(z)
-      const norm = Math.hypot(radial, large)
-      if (z >= 0) rotation.set(-y / norm, x / norm, 0, large / norm)
-      else rotation.set(-y / radial * (large / norm), x / radial * (large / norm), 0, radial / norm)
-    }
+    alignParticleCone(rotation, vector, length)
     vector.fromBufferAttribute(motion, i).applyQuaternion(rotation)
     vector.applyQuaternion(rotation.fromArray(pose, 3).normalize())
     motion.setXYZW(i, vector.x, vector.y, vector.z, motion.getW(i) * length)
