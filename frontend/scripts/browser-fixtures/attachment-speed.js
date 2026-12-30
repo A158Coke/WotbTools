@@ -129,11 +129,18 @@ export function referenceSpeedBirths(row, kmh) {
 
 function inspectLayer(mesh, times, duration, view, label) {
   const state = mesh.geometry.getAttribute('aState')
-  const samples = [0, times[0], times.at(-1), duration, duration + 1 / 120]
-  const selected = samples.filter(Number.isFinite)
-  for (const t of [...selected, ...selected.toReversed()]) {
+  const selected = [[0, 0], [duration, 0], [duration + 1 / 120, duration]]
+  if (times.length) {
+    // Supply the cycle origin explicitly. Do not infer it from the viewer's
+    // rounded phase or reuse the runtime's search over birth ordinals.
+    for (const origin of [0, duration, 2 * duration]) {
+      for (const at of [times[0], times.at(-1)]) selected.push([origin + at, origin])
+    }
+  }
+  selected.sort(([a], [b]) => a - b)
+  for (const [t, origin] of [...selected, ...selected.toReversed()]) {
     view.host.show(t)
-    const expected = t > duration ? [] : times.filter(at => at <= t).slice(-state.count)
+    const expected = times.filter(at => origin + at <= t).slice(-state.count)
     if (mesh.geometry.instanceCount !== expected.length ||
         expected.some((at, i) => state.getX(i) !== Math.fround(at))) {
       throw new Error('车速发射窗口不符 ' + JSON.stringify({ label, t }))

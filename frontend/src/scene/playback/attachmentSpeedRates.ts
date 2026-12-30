@@ -56,9 +56,13 @@ function normalized(row: Input): AmbientParticles | undefined {
 }
 
 function validHistory(values: SpeedHistory | undefined): values is SpeedHistory {
-  return Array.isArray(values) && values.length > 0 && values.length <= 65536
-    && values.every((pair, i) => Array.isArray(pair) && pair.length === 2 && pair.every(Number.isFinite)
-      && (i === 0 ? pair[0] === 0 : pair[0] > values[i - 1][0]))
+  if (!Array.isArray(values) || !values.length || values.length > 65536) return false
+  for (let i = 0; i < values.length; i++) {
+    const pair = values[i]
+    if (!Array.isArray(pair) || pair.length !== 2 || !Number.isFinite(pair[0]) || !Number.isFinite(pair[1])
+        || (i === 0 ? pair[0] !== 0 : pair[0] <= values[i - 1][0])) return false
+  }
+  return true
 }
 
 function upperBound(values: number[], origin: number, t: number) {
@@ -204,9 +208,96 @@ function birthClock(row: Input) {
   }
 }
 
+// Each draw is an exact 32-bit integer. Even 1024 * 60 draws sum to
+// less than 2^48. Cache only complete blocks, independent of any layer,
+// speed or session. The tail always uses the original component tick.
+const blockSize = 16
+let drawBlocks: Float64Array | undefined
+let completedBlocks = 0
+
+function drawSum(tick: number) {
+  const blocks = drawBlocks ??= new Float64Array(1 + 1024 * particleHz / blockSize)
+  const whole = Math.floor(tick / blockSize)
+  while (completedBlocks < whole) {
+    let sum = blocks[completedBlocks]
+    const start = completedBlocks * blockSize
+    for (let i = start; i < start + blockSize; i++) sum += hash(i) * 2 ** 32
+    blocks[++completedBlocks] = sum
+  }
+  let sum = blocks[whole]
+  for (let i = whole * blockSize; i < tick; i++) sum += hash(i) * 2 ** 32
+  return BigInt(sum)
+}
+
+// One observed speed and two constant, nonnegative curves make the
+// accumulated emission monotone. Invert the exact integer total for
+// the requested ordinals instead of materializing an entire cycle.
+function steadySchedule(row: Input, history: SpeedHistory, last: number) {
+  if (history.length !== 1 || row.countSegments.keys.length !== 1
+      || row.countVariationSegments.keys.length !== 1) return
+  const [unit, base, spread] = integerUnits([row.countSegments.keys[0][1], row.countVariationSegments.keys[0][1]])
+  if (base + spread > hz * unit) return
+  const gain = speedGain(row.speedModifier.keys.flatMap(([x, y]) => [x, y]), Math.min(50, Math.abs(history[0][1])))
+  const start = completedTicks(row.birthWindow[0])
+  const fixed = base * gain.value * randomScale
+  const jitter = spread * gain.value
+  const divisor = hz * unit * gain.divisor * randomScale
+  const prior = jitter ? drawSum(start) : 0n
+  function total(tick: number) {
+    const amount = BigInt(tick - start) * fixed
+    return jitter ? amount + (drawSum(tick) - prior) * jitter : amount
+  }
+  // Keep a single cursor for ordinary playback. It is only reused when
+  // the target is this same local tick or its immediate successor.
+  let through = start, emitted = 0, carry = 0n, newest = 0
+  return {
+    count(origin: number, seconds: number) {
+      if (!gain.value || origin + (start + 1) / particleHz > seconds) return 0
+      if (origin + through / particleHz <= seconds) {
+        if (through === last || origin + (through + 1) / particleHz > seconds) return emitted
+        if (through + 1 === last || origin + (through + 2) / particleHz > seconds) {
+          carry += fixed
+          if (jitter) carry += BigInt(hash(through) * 2 ** 32) * jitter
+          through++
+          if (carry >= divisor) {
+            carry -= divisor
+            newest = through
+            emitted++
+          }
+          return emitted
+        }
+      }
+      let lo = start, hi = last + 1
+      while (lo + 1 < hi) {
+        const mid = (lo + hi) >>> 1
+        if (origin + mid / particleHz <= seconds) lo = mid
+        else hi = mid
+      }
+      through = lo
+      const amount = total(lo)
+      emitted = Number(amount / divisor)
+      carry = amount % divisor
+      newest = 0
+      return emitted
+    },
+    birth(ordinal: number) {
+      if (newest && ordinal + 1 === emitted) return newest / particleHz
+      const threshold = BigInt(ordinal + 1) * divisor
+      let lo = start, hi = last
+      while (lo + 1 < hi) {
+        const mid = (lo + hi) >>> 1
+        if (total(mid) < threshold) lo = mid
+        else hi = mid
+      }
+      return hi / particleHz
+    },
+  }
+}
+
 function speedWindow(row: Input, history: SpeedHistory) {
   const [start, end] = row.birthWindow
   const last = completedTicks(end)
+  const steady = steadySchedule(row, history, last)
   const life = row.life + row.lifeVariation
   // At most one birth per step. Include the exact death boundary and
   // guard against single precision rounding of the shader's local time.
@@ -217,6 +308,7 @@ function speedWindow(row: Input, history: SpeedHistory) {
   let emit: ReturnType<typeof birthClock>
 
   function advance(origin: number, until: number) {
+    if (steady) return steady.count(origin, until)
     if (origin !== epoch) {
       epoch = origin
       births.length = 0
@@ -233,6 +325,7 @@ function speedWindow(row: Input, history: SpeedHistory) {
       const kmh = Math.abs(history[cursor][1])
       if (emit(kmh, tick)) births.push(t)
     }
+    return upperBound(births, origin, until)
   }
   return {
     initial,
@@ -249,13 +342,15 @@ function speedWindow(row: Input, history: SpeedHistory) {
         if (cycle > 0 && cycle * row.duration >= seconds) cycle--
         const origin = cycle * row.duration
         const phase = seconds - origin
-        advance(origin, seconds)
-        const stop = upperBound(births, origin, seconds)
+        const stop = advance(origin, seconds)
         const from = Math.max(0, stop - initial.length)
         if (first !== from || size !== stop - from) {
+          // Keep the overlap when advancing one birth at a time.
+          const kept = steady && from >= first ? Math.max(0, Math.min(stop, first + size) - from) : 0
+          if (kept) initial.copyWithin(0, from - first, from - first + kept)
           first = from
           size = stop - from
-          for (let i = 0; i < size; i++) initial[i] = births[first + i]
+          for (let i = kept; i < size; i++) initial[i] = steady ? steady.birth(first + i) : births[first + i]
           geometry.instanceCount = size
           if (size) refill(first)
         }
