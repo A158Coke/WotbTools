@@ -1,6 +1,7 @@
 locals {
   dashboard_files = {
     wotbtools_engineering_overview = "${path.module}/../../../deploy/observability/grafana/dashboards/wotbtools-engineering-overview.json"
+    wotbtools_ai_investigations    = "${path.module}/../../../deploy/observability/grafana/dashboards/wotbtools-ai-investigations.json"
     wotbtools_active_users         = "${path.module}/../../../deploy/observability/grafana/dashboards/wotbtools-active-users.json"
     wotbtools_feature_usage        = "${path.module}/../../../deploy/observability/grafana/dashboards/wotbtools-feature-usage.json"
     wotbtools_android_downloads    = "${path.module}/../../../deploy/observability/grafana/dashboards/wotbtools-android-downloads.json"

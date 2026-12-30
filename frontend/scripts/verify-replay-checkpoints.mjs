@@ -6,7 +6,7 @@ import { createServer } from 'vite'
 import { readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { loadPinnedReplayWasm } from './pinned-replay-wasm.mjs'
-import { auditScenarios, eventTimes } from './verify-scenario-batch.mjs'
+import { auditScenarios, compareScenario, eventTimes } from './verify-scenario-batch.mjs'
 
 const here = import.meta.dirname
 const repo = resolve(here, '../..')
@@ -193,6 +193,7 @@ try {
     }
     const expected = args.length === 5 ? await replayHost(await server.ssrLoadModule('/src/scene/playback/scenarioHost.ts'),
       args[3], args[4], trace.host) : undefined
+    if (trace.signedMotionOwners !== undefined) compareScenario(trace, digest, createScenarioTrace, expected)
     const at = createScenarioTrace(trace, digest, expected)
     const times = eventTimes(trace, 1e-6)
     const targets = new Set(trace.events.flatMap(event => event.commands.map(([, target]) => target)))
@@ -202,7 +203,7 @@ try {
       for (const target of targets) {
         const motion = state.motionTime(target), opacity = state.opacity(target)
         if (motion !== null || opacity !== 1) local.push({ target, motion, opacity })
-        for (const channel of ['switch', 'motion', 'particle', 'rate', 'frame', 'rotation', 'fadeIn', 'fadeOut']) {
+        for (const channel of ['switch', 'motion', 'particle', 'rate', 'resume', 'frame', 'rotation', 'fadeIn', 'fadeOut']) {
           const row = state.latest(channel, target)
           if (row) commands.push(row)
         }

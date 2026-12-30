@@ -7,14 +7,13 @@ import json
 import os
 from pathlib import Path
 import re
-import stat
 import sys
 import subprocess
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from health_contract import FIRING, SERVICES, allowed_instant
+from health_contract import FIRING, SERVICES, allowed_instant, private_credential
 
 
 CONFIG = Path(__file__).with_name("mcp-tools.yml")
@@ -123,9 +122,7 @@ def _credentials():
             or address.fragment or not (address.scheme == "https" or (loopback and address.scheme == "http"))):
         raise BridgeError("policy")
     token_file = Path(os.environ.get("WOTB_HEALTH_TOKEN_FILE", ""))
-    if not token_file.is_absolute() or not token_file.is_file():
-        raise BridgeError("unavailable")
-    if os.name == "posix" and stat.S_IMODE(token_file.stat().st_mode) & 0o077:
+    if not private_credential(token_file):
         raise BridgeError("policy")
     with token_file.open(encoding="ascii") as handle:
         token = handle.read(4097).strip()

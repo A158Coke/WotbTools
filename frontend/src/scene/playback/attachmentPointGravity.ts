@@ -104,7 +104,10 @@ export function pointVertex(force: PointGravity) {
       int steps = warm + int(uPointClock.x - aPointStep.z);
       float age = aPointStep.x + float(warm) / 30.0 + float(steps - warm) / 60.0;
       if (age >= aState.y) return;
-      vec3 worldPosition = mat3(modelMatrix) * aSpawn;
+      // The exporter admits zero local emitter offset only. mesh.position
+      // is the effect origin shared by spawn and sphere. Integrate both
+      // relative to it and apply its translation once via center above.
+      vec3 relativeWorld = mat3(modelMatrix) * aSpawn;
       vec3 velocity = vec3(0.0);
       vec2 animation = vec2(0.0);
       bool killed = false;
@@ -114,18 +117,18 @@ export function pointVertex(force: PointGravity) {
       for (int tick = 0; tick <= 180; tick++) {
         if (tick > steps) break;
         float dt = tick == 0 ? aPointStep.x : (tick <= warm ? 1.0 / 30.0 : 1.0 / 60.0);
-        worldPosition += velocity * dt;
-        vec3 delta = uPointSphere.xyz - worldPosition;
+        relativeWorld += velocity * dt;
+        vec3 delta = uPointSphere.xyz - relativeWorld;
         killed = dot(delta, delta) <= uPointSphere.w * uPointSphere.w;
         if (killed && tick < steps) return;
-        if (!killed) velocity += normalize(destination - worldPosition) * pointPower(tick) * dt;
+        if (!killed) velocity += normalize(destination - relativeWorld) * pointPower(tick) * dt;
         float t = aPointStep.x + float(min(tick, warm)) / 30.0 + float(max(0, tick - warm)) / 60.0;
         advancePointFrame(animation, t, dt);
       }
       if (!killed) {
         age += uPointClock.y;
         if (age >= aState.y) return;
-        worldPosition += velocity * uPointClock.y;
+        relativeWorld += velocity * uPointClock.y;
         advancePointFrame(animation, age, uPointClock.y);
       }
       // A hit marks the particle for release on the next tick. This draw
@@ -145,7 +148,7 @@ export function pointVertex(force: PointGravity) {
       vec2 size = vec2(aState.z * curveAt(uSizeCurve, overLife), aSizeY * curveAt(uSizeCurveY, overLife));
       vec2 corner = (vCornerUv - 0.5 - 0.5 * uPivot) * size;
       vec3 angles = vec3(0.0, 0.0, aState.w) + aPointSpin * age;
-      center.xyz += mat3(viewMatrix) * worldPosition + orientedCorner(corner, angles);
+      center.xyz += mat3(viewMatrix) * relativeWorld + orientedCorner(corner, angles);
       ${softParticleVertex}
       gl_Position = projectionMatrix * center;
       // @garageFogView

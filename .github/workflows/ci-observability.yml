@@ -75,6 +75,7 @@ jobs:
               "wotbtools-active-users.json", "wotbtools-feature-usage.json",
               "wotbtools-android-downloads.json", "wotbtools-ai-token-usage.json",
               "wotbtools-backend-error-logs.json", "wotbtools-engineering-overview.json",
+              "wotbtools-ai-investigations.json",
           }
           paths = glob.glob("deploy/observability/grafana/dashboards/*.json")
           assert {p.replace("\\", "/").rsplit("/", 1)[-1] for p in paths} == required, "dashboard inventory drift"
@@ -101,7 +102,7 @@ jobs:
                       expr = target.get("expr") or target.get("query") or ""
                       datasource = target.get("datasource") or node.get("datasource") or {}
                       if datasource.get("uid") == "prometheus" and expr:
-                          prometheus_queries.append(expr.replace("$__rate_interval", "5m").replace("$__interval", "1m"))
+                          prometheus_queries.append(expr.replace("$__range", "24h").replace("$__rate_interval", "5m").replace("$__interval", "1m"))
                       if "or vector(0)" in expr:
                           assert not any(token in expr for token in ("up(", "queue_depth", "in_flight", "node_")), \
                               f"{where}: health/gauge query must not mask no-data with vector(0): {expr}"

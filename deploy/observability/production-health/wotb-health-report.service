@@ -1,0 +1,37 @@
+[Unit]
+Description=Send sanitized investigation summaries to the private Loki endpoint
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+SupplementaryGroups=systemd-journal
+TemporaryFileSystem=/var/log:ro
+BindReadOnlyPaths=/var/log/journal/%m.wotb-health:/var/log/health
+InaccessiblePaths=-/run/log/journal -/run/docker.sock -/run/credentials -/etc/wotb-health -/opt/wotb -/opt/wotb-tx
+StateDirectory=wotb-health-report
+StateDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/opt/wotb-health
+ExecStart=/usr/bin/python3 -E -s -S -B /opt/wotb-health/publish_reports.py
+TimeoutStartSec=30
+MemoryMax=192M
+TasksMax=8
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=any
+# For Docker DNAT, allow only the current Loki container /32 in a host-local drop-in.
+IPAddressAllow=10.20.0.2/32
