@@ -12,6 +12,7 @@ interface Host {
   effectsSha256: string
   vehicle: number
   owner: number
+  additionalOwners?: readonly number[]
   signals: string[]
 }
 interface Playback {
@@ -36,6 +37,15 @@ function validateSource(source: Host, until: number) {
     && Number.isSafeInteger(vehicle) && vehicle > 0 && Number.isSafeInteger(owner)
     && Array.isArray(signals) && signals.length && signals.length === new Set(signals).size
     && Number.isFinite(until) && until > 0)
+}
+
+function recipients(source: Host) {
+  const more = source.additionalOwners
+  if (more === undefined) return [source.owner]
+  requireInput(Array.isArray(more) && more.length > 0 && more.length < 32)
+  const ids = [source.owner, ...more]
+  requireInput(ids.every(Number.isSafeInteger) && new Set(ids).size === ids.length)
+  return ids
 }
 
 function repairTimes(data: Playback, vehicle: number, custom: string) {
@@ -114,6 +124,8 @@ function damageTimes(data: Playback, vehicle: number, opponent: (id: number) => 
 function eventTimes(data: Playback, vehicle: number, custom: string, opponent: (id: number) => boolean): number[] {
   switch (custom) {
     case 'onBattleStart':
+      requireInput(Array.isArray(data.periods) && data.periods.every(p => p && Number.isSafeInteger(p.period)
+        && Number.isFinite(p.clock) && p.clock >= 0 && p.clock <= data.meta.duration))
       return [data.periods.reduce((t, p) => p.period === 3 ? Math.min(t, p.clock) : t, Infinity)]
     case 'OnShoot':
       return data.shots.filter(shot => shot.shooter_eid === vehicle).map(shot => shot.t_fire)
@@ -148,6 +160,7 @@ export function probeScenarioHost(data: Playback, source: Host) {
   const { replaySha256, effectsSha256, vehicle, owner, signals } = source
   const until = data.meta.duration
   validateSource(source, until)
+  const receivers = recipients(source)
   const teams = new Map(data.vehicles.map(v => [v.eid, v.team]))
   requireInput(teams.size === data.vehicles.length && teams.has(vehicle))
   const team = teams.get(vehicle)
@@ -159,12 +172,16 @@ export function probeScenarioHost(data: Playback, source: Host) {
   // original order inside each channel and never derive events from the HUD.
   for (const custom of signals) {
     for (const at of eventTimes(data, vehicle, custom, opponent)) {
-      requireInput(Number.isFinite(at) && at >= 0 && at <= until && events.length < 8192)
-      events.push({ at, owner, custom })
+      requireInput(Number.isFinite(at) && at >= 0 && at <= until && events.length + receivers.length <= 8192)
+      for (const receiver of receivers) events.push({ at, owner: receiver, custom })
     }
   }
   if (!events.length) return null
-  return { until, host: { replaySha256, effectsSha256, vehicle, owner, signals: [...signals] }, events: events.sort((a, b) => a.at - b.at) }
+  const delivery = receivers.length > 1 ? { additionalOwners: receivers.slice(1) } : {}
+  return {
+    until, host: { replaySha256, effectsSha256, vehicle, owner, signals: [...signals], ...delivery },
+    events: events.sort((a, b) => a.at - b.at),
+  }
 }
 
 export function bindScenarioHost(data: Playback, source: Host) {

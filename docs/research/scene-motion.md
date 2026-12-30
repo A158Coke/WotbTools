@@ -212,6 +212,14 @@ node frontend/scripts/verify-replay-checkpoints.mjs --scenario scene.sc2.json re
 
 本地核对 [Agent #118 的 f132ae7](https://github.com/fanypcd/WoT-Blitz-Agent/commit/f132ae7f9b1d20d32ccbb49c34c9afba70084794) 并与 [#117 的 1efec2b](https://github.com/fanypcd/WoT-Blitz-Agent/commit/1efec2bcc9777e77e78a741d3831351d68cc98b1) 合并试算。导出输入为 WGC Windows 11.22.0.30_7407179。消费端可单独部署，候选资源没有切换到生产数据集。动作字段、原生代码位置和执行边界见[上游资源契约](https://github.com/fanypcd/WoT-Blitz-Agent/blob/f132ae7f9b1d20d32ccbb49c34c9afba70084794/docs/attachment-action-queue.md)。
 
+### 回放开战信号与多个接收实体
+
+回放宿主在源事件的原始时刻依次通知 `owner` 和显式指定的 `additionalOwners`，最多 32 个不同的接收者。接收顺序是预览输入，无需扫描全场景并猜测广播范围。一次射击产生的一组通知保持连续，同刻多次射击按源顺序保留。信号计数统计外部通知，不包含脚本内的回调。重建轨迹时同时校验接收者声明及实际事件序列。
+
+复古无人机的开战夹具声明 51 和 50。51 在开战时写入初态并安排约 0.2 秒后的切换，50 负责在 2.5 秒后复位。缺少后者时，初始切换仍发生，但复位丢失。以回放首次进入战斗的时间为准，缺少开战记录时单列不可用。无关节时间、回放装备和随机结果的额外推断。
+
+使用 `node frontend/scripts/verify-replay-checkpoints.mjs --audit <挂件目录>` 分别核对原始条目、带片段的条目和真实回放宿主。使用 `scenarioDelivery.test.ts` 对照同刻多次触发、倒带、接收者和时刻被篡改的情况。
+
 ### 组件倍率与调速命令
 
 离线 Scenario 的 `motionClocks` 提供组件基础倍率。每条 `MotionUpdateSpeed` 替换当前命令倍率，在调速前先按原速推进到该时刻。新的播放速度等于基础倍率乘以最新命令值。零倍率冻结当前帧，恢复时从该帧继续。原始命令值保留在事件记录中。负速和恢复仍只适用于下节明确绑定的反向片段。
