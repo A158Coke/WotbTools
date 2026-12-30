@@ -13,10 +13,11 @@ dashboard 回答维护者的问题：谁使用了产品、打开了哪些功能�
 
 ## 看板
 
-五个产品 dashboard 默认显示最近 24 小时，使用 `Asia/Shanghai` 时区，并在五个产品看板之间互相导航且保留所选时间范围。Engineering Overview 是独立的第六个 dashboard，可单向跳转到这五个产品看板；产品看板不反向链接 Engineering Overview。**Today** 指北京时间当天零点到现在。可选择最近 7 天，或在保留窗口内的自定义范围。空结果展示为 No data，而不是已验证的零。
+AI 调查报告与五个产品 dashboard 默认显示最近 24 小时，使用 `Asia/Shanghai` 时区，并产品看板之间互相导航且保留所选时间范围。Engineering Overview 是独立的第六个 dashboard，可单向跳转到这五个产品看板；产品看板不反向链接 Engineering Overview。**Today** 指北京时间当天零点到现在。可选择最近 7 天，或在保留窗口内的自定义范围。空结果展示为 No data，而不是已验证的零。
 
 | 看板 | UID | 度量内容 |
 |---|---|---|
+| [AI 调查报告](observability-runbook.md#ai-调查报告看板) | wotbtools-ai-investigations | pending 与 firing 状态变更、巡检回执和脱敏调查摘要 |
 | Engineering Overview | wotbtools-engineering-overview | GitHub PR/CI 聚合、历史、新鲜度与生产相关性 |
 | Active users (home) | wotbtools-active-users | 收到前台活动信号去重后的认证账号数 |
 | Feature usage | wotbtools-feature-usage | 按 Web/Android 划分的逐文件解析启动/结果与页面/能力打开数 |
@@ -24,7 +25,7 @@ dashboard 回答维护者的问题：谁使用了产品、打开了哪些功能�
 | AI token usage | wotbtools-ai-token-usage | 已知的输入/输出/总 token、单次评审平均值与缺失用量 |
 | Backend error logs | wotbtools-backend-error-logs | 登录、HoF、积分赛、AI、客户端解析及其他错误分区 |
 
-六个已退役 dashboard（与当前六个 UID 是不同集合）通过 OpenTofu 删除。dashboard 的删除与替换是普通的 desired-state 操作：**没有 delete allowlist**。datasource 删除仍然禁止。永远不要删除 Grafana volume，也不要通过编辑 state 来删除 dashboard。
+六个已退役 dashboard（与当前七个 UID 是不同集合）通过 OpenTofu 删除。dashboard 的删除与替换是普通的 desired-state 操作：**没有 delete allowlist**。datasource 删除仍然禁止。永远不要删除 Grafana volume，也不要通过编辑 state 来删除 dashboard。
 
 ## 客户端遥测
 
@@ -134,7 +135,7 @@ Loki compactor 异步删除过期 chunk（10 分钟 compaction、2 小时 delete
 
 PR CI 执行原生 Prometheus/Loki/Alloy 校验、真实 Docker emitter → Alloy → Loki 冒烟、Grafana datasource/dashboard API 冒烟、HTTP 契约检查与针对性语义测试。新 producer 尽可能在 receiver/collector 之后部署；否则独立 service owner 可能造成临时少计，而不是产品中断。Android 内置 telemetry 需要新的 APK 发布；既有 APK 无法回溯上报用量。
 
-`observability.yml` 对运行时做 reconcile，针对既有本地 state 对 Grafana root 做 plan，apply 精确保存的 plan，要求第二次 plan 干净，验证全部六个当前 dashboard（五个产品 dashboard + Engineering Overview），并验证六个 retired UID 返回 404。默认 home 文件与运行时探针使用 Active users。保留七目标 Prometheus 门禁（backend、AI、node-exporter、Prometheus、Loki、Grafana、dev-metrics），即使基础设施图表已不再出现在 home dashboard 上。
+`observability.yml` 对运行时做 reconcile，针对既有本地 state 对 Grafana root 做 plan，apply 精确保存的 plan，要求第二次 plan 干净，验证原有六个 dashboard（五个产品 dashboard + Engineering Overview），新增 AI 调查报告另从 Grafana 核对 API 和实际渲染，并验证六个 retired UID 返回 404。默认 home 文件与运行时探针使用 Active users。保留七目标 Prometheus 门禁（backend、AI、node-exporter、Prometheus、Loki、Grafana、dev-metrics），即使基础设施图表已不再出现在 home dashboard 上。
 
 deployment canary 只证明采集路径，不证明每个生产服务都有真实活动。运行时验收必须在 dashboard 中检查真实收到的客户端活动、一次解析批量、一次 Web 最终 APK 下载按钮点击及对应的 `android_download_click` backend telemetry event，以及 AI 用量/错误。无法从缺失事件回填任何历史客户端点击计数。
 
@@ -158,7 +159,7 @@ Engineering Overview 显示：距上次成功不足 30 分钟为 Healthy，30–
 
 月度表展示历史 event-date 标签。每日 Created/Merged 折线图通过原生 Grafana transformation 把 day 标签转换为 UTC 零点；其 x 轴跟随选择器。它们不虚构 Prometheus 之前的样本历史。月份从 2026 年 6 月开始；天数覆盖最近 90 天。instant bucket 查询要求选择器末端存在快照；选择超出观测到的 Prometheus 保留范围的末端可能返回 No data。workflow snapshot/生产趋势跟随选择器与既有七天保留。永远不要在重建的 GitHub 总量上使用 `increase()`/`rate()`。Area 会重叠，draft 会与 open 重叠，cancelled run 不是失败，Actions 保留期限可能限制 CI 完整性。PR 创建到合并不是 DORA lead time。Release/workflow 完成不证明已改动：deployment/publish 面板明确显示 Not available。
 
-活动量不等于生产力，生产相关性也不证明因果关系。五个产品 dashboard 在彼此之间互相导航；Engineering Overview 是独立的第六个当前 dashboard，并可单向链接到五个产品 dashboard。生产验收必须比对实时 GitHub 总量/月份、证明 30 分钟内成功刷新、检查诊断信息无泄漏，并对完整 Grafana OpenTofu root 执行 plan、apply exact saved plan、clean second plan，验证全部 6 个当前 dashboard UID（5 个产品 dashboard + Engineering Overview），确认 6 个 retired UID 不存在/404，确认 7 个 Prometheus UP job（含 dev-metrics），同时保留 datasource/state 安全规则。
+活动量不等于生产力，生产相关性也不证明因果关系。五个产品 dashboard 在彼此之间互相导航；Engineering Overview 是独立的第六个当前 dashboard，并可单向链接到五个产品 dashboard。生产验收必须比对实时 GitHub 总量/月份、证明 30 分钟内成功刷新、检查诊断信息无泄漏，并对完整 Grafana OpenTofu root 执行 plan、apply exact saved plan、clean second plan，验证全部 7 个当前 dashboard UID（5 个产品 dashboard、Engineering Overview 和 AI 调查报告），确认 6 个 retired UID 不存在/404，确认 7 个 Prometheus UP job（含 dev-metrics），同时保留 datasource/state 安全规则。
 ## Battle Data Collector 指标
 
 Business API 通过既有 MeterRegistry 暴露以下低基数 counters：
