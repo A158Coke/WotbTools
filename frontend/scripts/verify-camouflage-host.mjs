@@ -46,13 +46,13 @@ export function namedCamouflageChanges(before, after) {
 export function hostPoseChannels(doc, scene, input) {
   const checks = []
   motionPoseSamples(doc, scene, ({ period, thresholdDeg }, duration, channels) => {
-    assert(input.start === 0 && input.turn > input.early && input.angleDeg >= 0 && input.angleDeg <= 180)
+    assert(input.start === 0 && input.turn > input.early && Math.abs(input.angleDeg) <= 180)
     let tick = Math.max(1, Math.floor(input.turn / period))
     if (tick * period < input.turn) tick++
     const deadline = tick * period
     assert(Number.isSafeInteger(tick) && Number.isSafeInteger(Math.ceil(input.later / period))
       && (tick - 1) * period < input.turn && deadline >= input.turn, 'Ambiguous turret deadline')
-    const frame = t => input.angleDeg >= thresholdDeg ? Math.max(0, Math.min(duration, t - deadline)) : 0
+    const frame = t => Math.abs(input.angleDeg) >= thresholdDeg ? Math.max(0, Math.min(duration, t - deadline)) : 0
     for (const sample of channels) {
       const [name, property, rest] = sample(0)
       checks.push({ name, property, rest, reveal: sample(frame(input.reveal))[2], later: sample(frame(input.later))[2] })
@@ -106,7 +106,8 @@ async function draw(samples) {
   return rows
 }
 
-export async function compareCamouflageHost(release, candidate) {
+export async function compareCamouflageHost(release, candidate, angleDeg = 120) {
+  assert(Number.isFinite(angleDeg) && Math.abs(angleDeg) <= 180, 'Invalid turret angle')
   const { previous, version } = openRelease(release)
   assert(typeof version.release === 'string' && version.release, 'Missing release identity')
   const next = openPreviewPackage(candidate)
@@ -116,7 +117,7 @@ export async function compareCamouflageHost(release, candidate) {
   assert(changes.length, 'No comparable named state changed from complete to partial')
   const files = new Map(), rows = [], samples = []
   // A shared relative filename must never make the two loaders see the same bytes.
-  const input = { start: 0, early: .3, turn: .5, hidden: 1.1, reveal: 2.25, later: 8, angleDeg: 120 }
+  const input = { start: 0, early: .3, turn: .5, hidden: 1.1, reveal: 2.25, later: 8, angleDeg }
   for (const { previous: old, candidate: current, ...id } of changes) {
     const row = { ...id }
     const sample = { ...id, input }
@@ -141,8 +142,10 @@ export async function compareCamouflageHost(release, candidate) {
 }
 
 if (import.meta.main) {
-  assert(process.argv.length === 4, 'Usage: node verify-camouflage-host.mjs <release> <camouflage candidate>')
-  const report = await compareCamouflageHost(...process.argv.slice(2))
+  const [, , release, candidate, angle] = process.argv
+  assert(process.argv.length === 4 || (process.argv.length === 5 && angle.trim()),
+    'Usage: node verify-camouflage-host.mjs <release> <camouflage candidate> [angle-deg]')
+  const report = await compareCamouflageHost(release, candidate, angle === undefined ? undefined : Number(angle))
   console.log(JSON.stringify(report, null, 2))
   // A host observation cannot certify an unrecorded input or erase a source limitation.
   process.exitCode = 2
