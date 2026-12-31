@@ -550,3 +550,144 @@ it('retains texture ownership when the other required stripe input is unavailabl
     expect(dispose).toHaveBeenCalledOnce()
   }
 })
+
+describe('shared stripe pose sampling', () => {
+  async function sockets(...rows: { side: number; offset: number; prewarm: number }[]) {
+    const root = new THREE.Group()
+    const joints = rows.map(({ side, offset, prewarm }) => {
+      const joint = new THREE.Bone()
+      const base = stripe()
+      joint.userData.wotbPathStripes = { schema: 1, layers: [{
+        ...base, offset, prewarm, duration: 7, end: 3, opacity: flat(1), opacityDuration: 2,
+        nodeVelocity: [.1 * side, 0, 0], width: side > 0 ? .03 : .08,
+        parent: { ...base.parent, end: 3, rate: side > 0 ? 6 : 9, cone: .35, radius: 0 },
+      }] }
+      root.add(joint)
+      return joint
+    })
+    const effect = (await setupParticleEffects(root, stripeParser()))!
+    expect(effect.partial).toBe(false)
+    expect(effect.roots).toHaveLength(rows.length)
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.z = 9
+
+    function pose(t: number) {
+      joints.forEach((joint, i) => {
+        const { side } = rows[i]
+        joint.position.set(side * (1 + Math.sin(t)), t, 0)
+        joint.rotation.y = side * t
+      })
+    }
+    function sample(t: number, start = 0, observe?: (time: number) => void) {
+      const calls: number[] = []
+      pose(t)
+      effect.update(start + t, at => { calls.push(at); pose(at); observe?.(at) })
+      for (const joint of joints) expect(joint.position.y).toBe(t)
+      effect.prepare(camera)
+      const draws = effect.roots.map(group => {
+        const { attributes, index, drawRange } = (group.children[0] as THREE.Mesh).geometry
+        const indices = index!.array.slice(0, drawRange.count)
+        const vertices = indices.length ? Math.max(...indices) + 1 : 0
+        // Include exactly the drawn edges, their random UV offsets and fading tails.
+        const used = (name: string) => attributes[name].array.slice(0, vertices * attributes[name].itemSize)
+        return { indices, position: used('position'), uv: used('ribbonUv'), color: used('ribbonColor') }
+      })
+      return { calls, draws }
+    }
+    return { sample, restart: effect.restart, dispose: () => disposeObject3D(root) }
+  }
+
+  it('samples synchronous siblings once per tick and preserves independent draws through seeks and restart', async () => {
+    const left = { side: -1, offset: 0, prewarm: .5 }, right = { ...left, side: 1 }
+    const [both, a, b] = await Promise.all([sockets(left, right), sockets(left), sockets(right)])
+    try {
+      const compare = (t: number) => {
+        const pair = both.sample(t)
+        const first = a.sample(t), second = b.sample(t)
+        expect(pair.draws).toEqual([first.draws[0], second.draws[0]])
+        if (t > 0) expect.soft(pair.calls.length).toBe(first.calls.length)
+        return pair
+      }
+      const warm = compare(0)
+      expect(warm.calls.every(at => at === 0)).toBe(true)
+      const jump = compare(1)
+      expect(jump.draws[0].position).not.toEqual(jump.draws[1].position)
+      compare(2.125)
+      compare(1.375)
+      const tail = compare(2.75)
+      for (const frame of [warm, jump, tail]) {
+        for (const draw of frame.draws) expect(draw.indices.length).toBeGreaterThan(0)
+      }
+      expect(compare(3.5).draws.map(draw => draw.indices.length)).toEqual([0, 0])
+      expect(compare(1).draws).toEqual(jump.draws)
+      both.restart()
+      expect(both.sample(0, 8).draws).toEqual(warm.draws)
+      expect(both.sample(1, 8).draws).toEqual(jump.draws)
+      expect(a.sample(1.25).calls).toHaveLength(16)
+      // Ticks 31..90 follow the half-second prewarm. Restore the target even
+      // when its timestamp is identical to that of the last simulated tick.
+      expect(jump.calls).toEqual([...Array.from({ length: 60 }, (_, i) => (31 + i) / 60 - .5), 1])
+    } finally {
+      both.dispose()
+      a.dispose()
+      b.dispose()
+    }
+  })
+
+  it('separates unequal prewarm histories until both layers have advanced to the same tick', async () => {
+    const left = { side: -1, offset: 0, prewarm: 0 }
+    const right = { side: 1, offset: .5, prewarm: .5 }
+    const [both, a, b] = await Promise.all([sockets(left, right), sockets(left), sockets(right)])
+    try {
+      for (const t of [0, .25, 1, 1.25, .875]) {
+        const pair = both.sample(t)
+        expect(pair.draws).toEqual([a.sample(t).draws[0], b.sample(t).draws[0]])
+        if (t === 1) expect(pair.calls).toHaveLength(46 + 61)
+        if (t === 1.25) expect(pair.calls).toHaveLength(16)
+      }
+    } finally {
+      both.dispose()
+      a.dispose()
+      b.dispose()
+    }
+  })
+
+  it('restores the caller pose when an intermediate sample fails and retries the unconsumed tick', async () => {
+    const rows = [-1, 1].map(side => ({ side, offset: 0, prewarm: 0 }))
+    const [interrupted, uninterrupted] = await Promise.all([sockets(...rows), sockets(...rows)])
+    try {
+      interrupted.sample(0)
+      uninterrupted.sample(0)
+      const calls: number[] = []
+      expect(() => interrupted.sample(1, 0, at => {
+        calls.push(at)
+        if (at === .25) throw new Error('interrupted')
+      })).toThrow('interrupted')
+      expect(calls.at(-1)).toBe(1)
+      const resumed = interrupted.sample(1)
+      expect(resumed.calls[0]).toBe(.25)
+      expect(resumed.draws).toEqual(uninterrupted.sample(1).draws)
+    } finally {
+      interrupted.dispose()
+      uninterrupted.dispose()
+    }
+  })
+
+  it('keeps distinct start times separate even when their sub-tick difference is tiny', async () => {
+    const offsets = [0, .253, .253 + 2 ** -40]
+    const group = await sockets(...offsets.map((offset, side) => ({ side, offset, prewarm: 0 })))
+    try {
+      group.sample(0)
+      const target = .375
+      const { calls } = group.sample(target)
+      const expected = offsets.flatMap(offset =>
+        Array.from({ length: offset === 0 ? 22 : 7 }, (_, i) => offset + (i + 1) / 60))
+      const increasing = (a: number, b: number) => a - b
+      expect(calls.filter(at => at !== target).sort(increasing)).toEqual(expected.sort(increasing))
+      expect(calls.at(-1)).toBe(target)
+      expect(calls.length - expected.length).toBeLessThanOrEqual(offsets.length)
+    } finally {
+      group.dispose()
+    }
+  })
+})

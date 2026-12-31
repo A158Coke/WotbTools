@@ -115,6 +115,35 @@ function advanceParent(trail: Trail, parent: Parent, time: number, age: number, 
   return false
 }
 
+type SamplePose = (elapsed: number) => void
+type StripeStep = { readOrigin: () => void; integrate: () => void }
+type PoseWindow = { start: number; from: number; goal: number; seconds: number; layers: StripeStep[] }
+
+// A pose is shared only within this call, for one skeleton and exactly
+// matching tick ranges. Each layer still samples its own world transform.
+function simulate(window: PoseWindow, sample: SamplePose, loopStart: number) {
+  const { start, from, goal, seconds, layers } = window
+  try {
+    for (let tick = from + 1; tick <= goal; tick++) {
+      sample(loopStart + Math.max(0, start + tick / particleHz))
+      for (const layer of layers) layer.integrate()
+    }
+  } finally {
+    sample(loopStart + seconds)
+    for (const layer of layers) layer.readOrigin()
+  }
+}
+
+export function advanceStripes(stripes: ReturnType<typeof buildStripe>[], sample: SamplePose | undefined, loopStart: number) {
+  if (!sample || stripes.length < 2) {
+    for (const stripe of stripes) stripe.advance(sample, loopStart)
+    return
+  }
+  const windows: PoseWindow[] = []
+  for (const stripe of stripes) stripe.advance(sample, loopStart, windows)
+  for (const window of windows) simulate(window, sample, loopStart)
+}
+
 function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | null) {
   const parent = p.parent
   const maxTrails = parent ? Math.ceil((parent.rate + parent.rateVariation) * (parent.life + parent.lifeVariation + p.life)) + 2 : 1
@@ -228,7 +257,15 @@ function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | n
     history.push(checkpoint(tick, births, serial, trails))
   }
 
-  function advance(samplePose?: (elapsed: number) => void, loopStart = 0) {
+  const layer: StripeStep = {
+    readOrigin,
+    integrate() {
+      readOrigin()
+      step(++tick / particleHz)
+    },
+  }
+
+  function advance(samplePose?: SamplePose, loopStart = 0, windows?: PoseWindow[]) {
     const seconds = material.uniforms.uTime.value
     const originTime = p.offset - p.prewarm
     if (!finite(seconds) || seconds < p.offset || (p.repeatCount && seconds >= originTime + p.duration * p.repeatCount)) {
@@ -249,19 +286,14 @@ function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | n
       while (tick < goal) step(++tick / particleHz)
       return
     }
-    // Prewarm before the first available pose holds that pose. Render and
-    // sibling particle layers must always see the caller's target time.
-    try {
-      while (tick < goal) {
-        const time = ++tick / particleHz
-        samplePose(loopStart + Math.max(0, start + time))
-        readOrigin()
-        step(time)
-      }
-    } finally {
-      samplePose(loopStart + material.uniforms.uTime.value)
-      readOrigin()
+    const shared = windows?.find(w => w.start === start && w.from === tick && w.goal === goal && w.seconds === seconds)
+    if (shared) {
+      shared.layers.push(layer)
+      return
     }
+    const window = { start, from: tick, goal, seconds, layers: [layer] }
+    if (windows) windows.push(window)
+    else simulate(window, samplePose, loopStart)
   }
 
   function drawPoints(trail: Trail) {
