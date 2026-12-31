@@ -1,5 +1,6 @@
 import { Object3D, PropertyBinding, type AnimationClip, type SkinnedMesh } from 'three'
 import { validMotionClock } from '../motionClock.js'
+import { validMountedStops } from './mountedStops.js'
 
 type Scene = { scene: number; partial?: boolean; destroyedBase?: number }
 
@@ -21,9 +22,9 @@ export function validDestroyedIdle(scenes: Object3D[], preview: Scene, clips: An
   const data = model.userData
   const proof = data.wotbDestroyedIdle
   const base = preview.destroyedBase
-  if (base === undefined) return proof === undefined
+  if (base === undefined) return proof === undefined && data.wotbMountedActions === undefined
   const support = data.wotbPreviewSupport
-  if (!Number.isSafeInteger(base) || !scenes[base] || base === preview.scene || scenes[base].userData.wotbDestroyedIdle
+  if (!Number.isSafeInteger(base) || !scenes[base] || base === preview.scene || scenes[base].userData.wotbDestroyedIdle !== undefined || scenes[base].userData.wotbMountedActions !== undefined
       || proof?.schema !== 1 || preview.partial !== true || data.wotbCosmeticsPartial !== true
       || support?.schema !== 1 || support.partial !== true || support.actionPartial !== true
       || !Array.isArray(data.wotbPreviewAnimations) || data.wotbPreviewAnimations.length !== 1 || clips.length !== 1) return false
@@ -42,17 +43,6 @@ export function validDestroyedIdle(scenes: Object3D[], preview: Scene, clips: An
       || ![draw.node, draw.entry, nextDraw.entry].every(k => typeof k === 'string' && k)
       || !support.particles || typeof support.particles !== 'object' || Array.isArray(support.particles)
       || Object.keys(support.particles).length || support.unboundChannels !== 0) return false
-  const owners = new Set<number>(), targets = new Set<number>()
-  for (const stop of proof.stops) {
-    if (!Number.isSafeInteger(stop?.owner) || owners.has(stop.owner)
-        || !Array.isArray(stop.targets) || !stop.targets.length) return false
-    owners.add(stop.owner)
-    for (const id of stop.targets) {
-      if (!Number.isSafeInteger(id) || targets.has(id)) return false
-      targets.add(id)
-    }
-  }
-  if (!owners.has(idle.entity) || !owners.has(branch.entity)) return false
   const schedule = data.wotbAttachmentMotion, cues = schedule?.[clip.name]
   if (!Array.isArray(cues) || Object.keys(schedule).length !== 1 || cues.length !== 1 || cues[0]?.at !== 0
       || cues[0].repeats !== 1 || cues[0].frameOffset !== undefined || cues[0].restartFrame !== undefined) return false
@@ -67,6 +57,7 @@ export function validDestroyedIdle(scenes: Object3D[], preview: Scene, clips: An
   })
   const first = roles.get('branch'), last = roles.get('idle')
   if (invalid || roles.size !== 2 || !first || !last || !first.parent || first.parent !== last.parent
+      || !validMountedStops(data.wotbMountedActions, proof, first.userData.name, last.userData.name)
       || !ready(first, true, end) || !ready(last, false, end)) return false
   const joints = new Set<Object3D>()
   first.traverse(child => {

@@ -64,19 +64,87 @@ const particleKeys = ['ambientParticles', 'ambientSprites', 'ambientMeshParticle
   'attachmentStripes', 'wotbPathStripes', 'wotbSparseMeshes', 'wotbSpeedRates', 'wotbNestedRates',
   'wotbJointBursts', 'wotbDetachedRates', 'wotbDetachedMeshes']
 
-function verifyStops({ stops, branch, idle }) {
-  assert(Array.isArray(stops) && stops.length, 'Missing particle stops')
-  const owners = new Set(), targets = new Set()
-  for (const group of stops) {
-    assert(Number.isSafeInteger(group?.owner) && !owners.has(group.owner)
-      && Array.isArray(group.targets) && group.targets.length, 'Invalid particle stop group')
-    owners.add(group.owner)
-    for (const id of group.targets) {
-      assert(Number.isSafeInteger(id) && !targets.has(id), 'Invalid or overlapping particle stop target')
-      targets.add(id)
-    }
+const deathSignals = ['TankDeadInBattle', 'TankDeadInHangar']
+const byId = (a, b) => a - b
+
+function actionTarget(owner, action) {
+  const path = action['act.entityName']
+  assert(typeof path === 'string' && path, 'Missing mounted particle path')
+  const steps = path.split('->')
+  assert(steps.length <= 2, 'Unproved mounted path depth')
+  let node = owner
+  for (const step of steps) {
+    const matches = node.children.filter(c => c.name === step)
+    assert(step && matches.length === 1, 'Missing or ambiguous mounted child')
+    node = matches[0]
   }
-  assert(owners.has(branch.entity) && owners.has(idle.entity), 'Both actors must stop their particles')
+  assert(node.particle, 'Mounted action does not address a particle')
+  return node.id
+}
+
+// Derive each signal's targets separately. Even a matching pair of death
+// tables must cover every source emitter that starts on Added exactly once.
+function mountedTargets(owner, shot) {
+  const children = [...owner.children], particles = []
+  for (const child of children) {
+    assert(child.actions === undefined, 'Unexpected nested mounted actions')
+    if (child.particle) {
+      assert(!child.children.length, 'Expected a mounted particle leaf')
+      particles.push(child.id)
+    }
+    children.push(...child.children)
+  }
+  assert(!owner.particle && particles.length && Array.isArray(owner.actions), 'Invalid mounted action owner')
+  particles.sort(byId)
+  const signals = new Map((shot ? ['OnShoot'] : ['', ...deathSignals]).map(name => [name, []]))
+  for (const row of owner.actions) {
+    const name = row?.['act.userEventId']
+    const targets = signals.get(name)
+    assert(targets && Object.keys(row).every(key => key.startsWith('act.'))
+      && row['act.event'] === (name ? 2 : 1) && row['act.type'] === (deathSignals.includes(name) ? 4 : 1)
+      && row['act.stopAfterNRepeats'] === (name ? 1 : -1) && row['act.stateActivated'] === -1
+      && row['act.stopWhenEmpty'] === false && row['act.delay'] === 0 && row['act.delayVariation'] === 0
+      && row['act.eventToTrigger'] === '', 'Invalid mounted particle action')
+    targets.push(actionTarget(owner, row))
+  }
+  for (const [signal, ids] of signals) {
+    assert.deepEqual(ids.sort(byId), particles, 'Mounted particle targets differ for ' + (signal || 'Added'))
+  }
+  return { owner: owner.id, targets: particles }
+}
+
+function verifyStops(proof, archive, nodes) {
+  assert(archive?.schema === 1 && Array.isArray(archive.roots) && archive.roots.length === 2,
+    'Missing mounted action evidence')
+  for (const key of ['source', 'item', 'slot']) {
+    assert(typeof archive[key] === 'string' && archive[key] && archive[key] === proof[key], 'Wrong mounted ' + key)
+  }
+  const entities = new Map()
+  const pending = [...archive.roots]
+  for (const node of pending) {
+    assert(index(node?.id) && node.id > 0 && !entities.has(node.id)
+      && typeof node.name === 'string' && node.name && typeof node.particle === 'boolean'
+      && Array.isArray(node.children), 'Invalid or duplicate mounted entity')
+    entities.set(node.id, node)
+    pending.push(...node.children)
+  }
+  const control = entities.get(proof.draw.owner)
+  assert(control && archive.roots.includes(control) && !control.particle && control.actions === undefined
+    && control.children.length === 3, 'Missing mounted state selector')
+  const siblings = control.children
+  assert.equal(new Set(siblings.map(n => n.name)).size, 3, 'Ambiguous mounted state')
+  const active = [proof.branch, proof.idle].map(role => {
+    const actor = entities.get(role.entity)
+    assert(siblings.includes(actor) && actor.name === nodes[role.node].name, 'Wrong mounted actor')
+    return actor
+  })
+  // Only the remaining sibling has OnShoot starts. It is dormant here,
+  // and cannot supply any of the three independently stopped groups.
+  const shot = siblings.find(node => !active.includes(node))
+  mountedTargets(shot, true)
+  const other = archive.roots.find(node => node !== control)
+  const expected = [...active, other].map(node => mountedTargets(node, false)).sort((a, b) => byId(a.owner, b.owner))
+  assert.deepEqual(proof.stops, expected, 'Particle stops disagree with mounted actions')
 }
 
 // A descendant of the active branch may just be another prop. Only joints
@@ -110,15 +178,18 @@ export function verifyPaintBindings(doc, scene, state, states) {
   assert(planes ? support?.schema === 1 && planes === recorded : recorded === undefined, 'Gradient inventory mismatch')
   const markers = scopes.filter(x => x.wotbDestroyedRole !== undefined)
   const proof = extras.wotbDestroyedIdle
-  assert(nodes.every(node => node.extras?.wotbDestroyedIdle === undefined), 'Unexpected nested idle proof')
+  assert(nodes.every(node => node.extras?.wotbDestroyedIdle === undefined
+    && node.extras?.wotbMountedActions === undefined), 'Unexpected nested idle proof')
   if (state !== 'destroyed-idle') {
-    assert(proof === undefined && !markers.length, 'Idle example outside its state')
+    assert(proof === undefined && extras.wotbMountedActions === undefined && !markers.length,
+      'Idle example outside its state')
     return
   }
   const normal = states.find(([s]) => s === 'destroyed')?.[1]
   const preview = states.find(([s]) => s === state)?.[1]
   const base = json.scenes[normal?.scene]
-  assert(index(normal?.scene) && base && base !== scene && base.extras?.wotbDestroyedIdle === undefined,
+  assert(index(normal?.scene) && base && base !== scene && base.extras?.wotbDestroyedIdle === undefined
+    && base.extras?.wotbMountedActions === undefined,
     'Missing independent original wreck')
   assert(index(preview?.scene) && json.scenes[preview.scene] === scene && preview.partial === true
     && proof?.schema === 1 && markers.length === 2 && support?.schema === 1 && support.actionPartial === true
@@ -135,8 +206,8 @@ export function verifyPaintBindings(doc, scene, state, states) {
     && nextDraw.owner === draw.owner && nextDraw.node === draw.node && nextDraw.entry !== draw.entry
     && nextDraw.ordinal === 0 && nextDraw.n === draw.n && nextDraw.value === undefined
     && Number.isFinite(nextDraw.at) && nextDraw.at > 0 && nextDraw.at < branch.duration, 'Invalid destroyed draw')
-  assert.deepEqual(proof.signals, ['TankDeadInBattle', 'TankDeadInHangar'])
-  verifyStops(proof)
+  assert.deepEqual(proof.signals, deathSignals)
+  verifyStops(proof, extras.wotbMountedActions, json.nodes)
   const animations = extras.wotbPreviewAnimations
   assert(Array.isArray(animations) && animations.length === 1 && index(animations[0]), 'Expected one branch animation')
   const clip = json.animations?.[animations[0]]

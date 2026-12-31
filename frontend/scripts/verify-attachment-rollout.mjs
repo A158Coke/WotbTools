@@ -285,6 +285,8 @@ export function presetStates(preset) {
   assert(states.length && states.every(([name, row]) =>
     (name === undefined || ATTACHMENT_STATES.includes(name)) && Number.isSafeInteger(row?.scene)
       && (row.partial === undefined || typeof row.partial === 'boolean')), 'Invalid preset states')
+  assert(states.every(([name, row]) => name !== 'destroyed-idle' || row.partial === true),
+    'destroyed-idle requires explicit partial: true')
   return states.map(([name, row]) => [name, { ...row, partial: row.partial ?? preset.partial }])
 }
 

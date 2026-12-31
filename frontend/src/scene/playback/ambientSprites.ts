@@ -1,6 +1,7 @@
 import * as THREE from 'three'
+import { registerTextureDependency } from '../materialDispose.js'
 import { bindEffectCues, validEffectCues, type EffectCues } from './mapEffectClock.js'
-import { particleTextureLoader } from './particleTextures.js'
+import { linearParticleSampler, particleTextureLoader } from './particleTextures.js'
 import { matchesMapVariant } from '../variantFilter.js'
 import { alphaSegmentUniforms, spriteSegmentUniforms, validAlphaSegments } from './attachmentAlphaCurve.js'
 import { bindSinglePulse, pulseClock, validSingleLoop, type SingleLoop } from './singleParticleLoop.js'
@@ -418,6 +419,7 @@ export async function buildAmbientSprites(
     entry?.gradient === undefined && matchesMapVariant(entry, activeVariant) && ambientSprite(entry))
   if (options.gradients) validEntries.push(...options.gradients)
   const loadTexture = particleTextureLoader(gltf.scene, parser)
+  const linearViews = new Map<THREE.Texture, THREE.Texture>()
   for (const entry of validEntries) {
     loadTexture(entry.texture)
     if (entry.flow) loadTexture(entry.flow.texture)
@@ -443,7 +445,17 @@ export async function buildAmbientSprites(
     let material: THREE.ShaderMaterial | undefined
     let geometry: THREE.PlaneGeometry | undefined
     try {
-      material = makeSpriteMaterial(entry, texture, flow, noise, mask)
+      if (entry.gradient && (!(texture instanceof THREE.Texture)
+          || !linearParticleSampler(texture, THREE.ClampToEdgeWrapping))) continue
+      // An ordinary sprite can share this atlas with another scene. Keep
+      // the original color space intact for later gradient validation.
+      if (texture instanceof THREE.Texture && texture.colorSpace !== THREE.NoColorSpace && !linearViews.has(texture)) {
+        const view = texture.clone()
+        view.colorSpace = THREE.NoColorSpace
+        registerTextureDependency(gltf.scene, view)
+        linearViews.set(texture, view)
+      }
+      material = makeSpriteMaterial(entry, linearViews.get(texture) ?? texture, flow, noise, mask)
       material.userData.startEvent = entry.startEvent
       bindEffectCues(material, entry)
       geometry = new THREE.PlaneGeometry()

@@ -16,7 +16,15 @@ function layer() {
   }
 }
 
-async function setup(envelope: unknown, legacy = false, texture = new THREE.Texture()) {
+function gradientTexture() {
+  const texture = new THREE.Texture()
+  texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping
+  texture.minFilter = texture.magFilter = THREE.LinearFilter
+  texture.colorSpace = THREE.NoColorSpace
+  return texture
+}
+
+async function setup(envelope: unknown, legacy = false, texture = gradientTexture()) {
   const root = new THREE.Group(), socket = new THREE.Bone()
   root.add(socket)
   socket.userData.wotbGradientSprites = envelope
@@ -77,4 +85,24 @@ it('keeps unrelated sprites on invalid envelopes and never silently builds a non
       expect(materials).toHaveLength(1)
     } finally { disposeObject3D(root) }
   }
+})
+
+it.each([
+  ['nearest minification', { minFilter: THREE.NearestFilter }],
+  ['nearest magnification', { magFilter: THREE.NearestFilter }],
+  ['repeated U', { wrapS: THREE.RepeatWrapping }],
+  ['repeated V', { wrapT: THREE.RepeatWrapping }],
+  ['sRGB', { colorSpace: THREE.SRGBColorSpace }],
+] as const)('rejects %s for the gradient pair but keeps the ordinary sprite using the same atlas', async (_, change) => {
+  const texture = Object.assign(gradientTexture(), change)
+  const colorSpace = texture.colorSpace
+  const x = layer(), z = { ...layer(), axes: 'z' }
+  const { root, effects, materials } = await setup({ schema: 1, layers: [x, z] }, true, texture)
+  try {
+    expect(effects?.partial).toBe(true)
+    expect(materials.map(m => m.defines.SPRITE_GRADIENT)).toEqual([0])
+    expect(materials[0].uniforms.uSprite.value.colorSpace).toBe(THREE.NoColorSpace)
+    expect(texture.colorSpace).toBe(colorSpace)
+    if (colorSpace === THREE.NoColorSpace) expect(materials[0].uniforms.uSprite.value).toBe(texture)
+  } finally { disposeObject3D(root) }
 })
