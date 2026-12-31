@@ -1,5 +1,5 @@
 import { burstAgeGlsl, burstClockGlsl, burstForceGlsl } from './attachmentBurstGeometry.js'
-import { linearParticleSampler, frameTexture, socketForceTexture } from './particleTextures.js'
+import { linearParticleSampler, frameTexture, particleAtlasViews, socketForceTexture } from './particleTextures.js'
 import { pointUniforms, pointVertex } from './attachmentPointGravity.js'
 import { usesRateClock, bindRateClock, rateAge, flowGravity, rateMapVaryings } from './attachmentFlowRate.js'
 import { forceStep, amplitudeCurve, gravityCurve } from './ambientParticleForces.js'
@@ -349,13 +349,13 @@ function curveUniform(keys: Pair[]) {
 
 export function makeParticleMaterial(
   p: AmbientParticles, texture: THREE.Texture, cycle: number, nested?: NestedPaths, auxiliary?: THREE.Texture | null,
+  atlasView = particleAtlasViews(),
 ) {
   if ((p.pointGravity || p.detachedBurst) && !linearParticleSampler(texture, THREE.ClampToEdgeWrapping)) throw new Error('Invalid particle atlas')
   if ((p.flow || p.noise) && (!auxiliary || !linearParticleSampler(texture, THREE.ClampToEdgeWrapping)
       || !linearParticleSampler(auxiliary, THREE.RepeatWrapping))) {
     throw new Error('Missing or incompatible particle ' + (p.flow ? 'flow' : 'noise') + ' texture')
   }
-  texture.colorSpace = THREE.NoColorSpace
   const lod = p.lod?.active ?? [true, true, true, true]
   const distances = p.lod?.distances ?? [0, 0, 0, 0]
   const winds = p.winds === undefined ? (p.wind ? [p.wind] : []) : p.winds
@@ -439,7 +439,7 @@ export function makeParticleMaterial(
       ...particleBlendUniforms(p.blend, p.fuseBlendEdges),
       uTime: { value: 0 },
       uEmitterOffset: { value: new THREE.Vector3(...(p.emitterOffset ?? [0, 0, 0])) },
-      uSprite: { value: texture },
+      uSprite: { value: atlasView(texture) },
       ...(p.flow ? {
         uFlow: { value: auxiliary },
         uFlowRateAndStrength: { value: new THREE.Vector2(p.flow.speed, p.flow.strength) },

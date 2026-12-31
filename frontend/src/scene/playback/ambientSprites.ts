@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { bindEffectCues, validEffectCues, type EffectCues } from './mapEffectClock.js'
-import { particleTextureLoader } from './particleTextures.js'
+import { linearParticleSampler, particleAtlasViews, particleTextureLoader } from './particleTextures.js'
 import { matchesMapVariant } from '../variantFilter.js'
 import { alphaSegmentUniforms, spriteSegmentUniforms, validAlphaSegments } from './attachmentAlphaCurve.js'
 import { bindSinglePulse, pulseClock, validSingleLoop, type SingleLoop } from './singleParticleLoop.js'
@@ -24,6 +24,7 @@ type Lod = { distances: number[]; active: boolean[] }
 
 interface AmbientSprite {
   texture: number
+  gradient?: { black: Vec4; middle: Vec4; white: Vec4; midpoint: number }
   frames: number[][]
   position: Vec3
   size: Pair
@@ -225,9 +226,55 @@ function ambientSprite(value: unknown): value is AmbientSprite {
       && p.lod.active.every((active) => typeof active === 'boolean')))
 }
 
+function rgba(value: unknown): value is Vec4 {
+  return Array.isArray(value) && value.length === 4
+    && [0, 1, 2, 3].every(i => finite(value[i]) && value[i] >= 0 && value[i] <= 1 && Number.isInteger(value[i] * 255))
+}
+
+// Compare the paired GLB records without depending on JSON key order.
+function samePlaneValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key)
+    && samePlaneValue(Reflect.get(a, key), Reflect.get(b, key)))
+}
+
+// Gradient sprites have their own versioned envelope. A missing or malformed
+// ramp must never be drawn as the original grayscale atlas on an older path.
+export function gradientSprites(data: unknown): AmbientSprite[] | null {
+  if (data === undefined) return []
+  const envelope = data as { schema?: number; layers?: unknown[] }
+  const rows = envelope?.layers
+  if (envelope?.schema !== 1 || !Array.isArray(rows) || !rows.length || rows.length > 64) return null
+  const accepted: AmbientSprite[] = []
+  if (rows.length % 2) return null
+  for (const [i, row] of rows.entries()) {
+    const p = row as AmbientSprite
+    if (!p?.gradient || p.flow !== undefined || p.noise !== undefined || p.mask !== undefined
+        || p.nativeLife !== true || p.ignoreWorldScale !== true || !p.nativeRotation || !p.basis
+        || p.blend !== 'additive' || !p.softDepthSlope || !p.fresnel || p.fps !== 0
+        || p.loopFrames || p.blendFrames || p.frames?.length !== 1 || p.axes !== (i % 2 ? 'z' : 'x')
+        || !Array.isArray(p.alpha) || p.alpha.length !== 1 || p.alpha[0]?.[0] !== 0
+        || !finite(p.alpha[0][1]) || p.alpha[0][1] < 0 || p.alpha[0][1] > 1
+        || p.start !== 0 || !finite(p.prewarm) || p.life > p.prewarm || p.prewarm >= p.duration || p.duration > p.end
+        || !p.lod || !p.emitterOffset || !p.sortOrigin || p.singleLoop !== undefined || p.follow !== undefined
+        || p.stretchSpeed !== undefined || p.startEvent !== undefined || p.effectCues !== undefined
+        || !Array.isArray(p.frames[0]) || !ambientSprite(p)) return null
+    if (i % 2 && !samePlaneValue(accepted[i - 1], { ...p, axes: 'x' })) return null
+    const [u, v, width, height, x, y, sx, sy] = p.frames[0]
+    if (!(0 <= u && u < u + width && u + width <= 1 && 0 <= v && v < v + height && v + height <= 1)
+        || x !== 0 || y !== 0 || sx !== 1 || sy !== 1) return null
+    const { black, middle, white, midpoint } = p.gradient
+    if (!rgba(black) || !rgba(middle) || !rgba(white) || !finite(midpoint) || midpoint < .001 || midpoint > .999) return null
+    accepted.push(p)
+  }
+  return accepted
+}
+
 export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
   flowTexture?: THREE.Texture | null, noiseTexture?: THREE.Texture | null,
-  maskTexture?: THREE.Texture | null): THREE.ShaderMaterial {
+  maskTexture?: THREE.Texture | null, atlasView = particleAtlasViews()): THREE.ShaderMaterial {
   const { sprite: p, sizeCapacity } = fitVertexBudget(p0)
   const curve: Array<[number, number]> = Array.isArray(p.alpha) ? p.alpha : [[0, p.alpha]]
   const frameValues = new Float32Array(64 * 2 * 4)
@@ -240,7 +287,6 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
   frameData.magFilter = THREE.NearestFilter
   frameData.generateMipmaps = false
   frameData.needsUpdate = true
-  texture.colorSpace = THREE.NoColorSpace
   const material = new THREE.ShaderMaterial({
     defines: {
       SOFT_PARTICLES: p.softDepthSlope === undefined ? 0 : 1,
@@ -252,7 +298,7 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
       SPRITE_UV: p.flow || p.uvScale || p.uvScrollSpeed ? 1 : 0,
       STRETCH_SINGLE: p.stretchSpeed !== undefined ? 1 : 0,
       SINGLE_LOOP: p.singleLoop ? 1 : 0, SPRITE_TIMELINE: p.follow?.schema === 2 ? 1 : 0,
-      SPRITE_MASK: p.mask && maskTexture ? 1 : 0,
+      SPRITE_MASK: p.mask && maskTexture ? 1 : 0, SPRITE_GRADIENT: p.gradient ? 1 : 0,
       ALPHA_SEGMENTS: p.alphaSegments?.keys.length ?? 0,
       NATIVE_ROTATION: p.nativeRotation ? 1 : 0, PLAY_ONCE: p.playOnce ? 1 : 0,
       FRAME_SPEED_KEYS: p.frameSpeed?.keys.length ?? 0,
@@ -260,6 +306,12 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
     },
     uniforms: {
       ...softParticleUniforms(p.softDepthSlope),
+      ...(p.gradient ? {
+        uGradientBlack: { value: new THREE.Vector4(...p.gradient.black) },
+        uGradientMiddle: { value: new THREE.Vector4(...p.gradient.middle) },
+        uGradientWhite: { value: new THREE.Vector4(...p.gradient.white) },
+        uGradientMidpoint: { value: p.gradient.midpoint },
+      } : {}),
       ...alphaSegmentUniforms(p.alphaSegments),
       ...spriteSegmentUniforms('Noise', p.noise?.strengthCurve),
       ...(p.frameSpeed ? {
@@ -271,7 +323,7 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
       uEmitterOffset: { value: new THREE.Vector3(...(p.emitterOffset ?? [0, 0, 0])) },
       uFollowOffset: { value: new THREE.Vector3() },
       uSpriteBirth: { value: new THREE.Vector2(-1, 0) },
-      uSprite: { value: texture },
+      uSprite: { value: atlasView(texture) },
       uFlow: { value: flowTexture ?? null },
       uFlowRect: { value: new THREE.Vector4(...(p.flow?.rect ?? [0, 0, 1, 1])) },
       uFlowRateAndStrength: { value: new THREE.Vector2(p.flow?.speed ?? 0, p.flow?.strength ?? 0) },
@@ -334,6 +386,7 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
 }
 
 export interface AmbientSpriteBuildOptions {
+  gradients?: readonly AmbientSprite[]
   stale?: () => boolean
   onProgress?: () => void
 }
@@ -359,10 +412,12 @@ export async function buildAmbientSprites(
   group.name = 'AmbientSprites'
   const materials: THREE.ShaderMaterial[] = []
   const parser = gltf.parser
-  if (!parser || !Array.isArray(entries) || options.stale?.()) return { group, materials }
-  const validEntries = entries.filter((entry): entry is AmbientSprite =>
-    matchesMapVariant(entry, activeVariant) && ambientSprite(entry))
+  if (!parser || options.stale?.()) return { group, materials }
+  const validEntries = (Array.isArray(entries) ? entries : []).filter((entry): entry is AmbientSprite =>
+    entry?.gradient === undefined && matchesMapVariant(entry, activeVariant) && ambientSprite(entry))
+  if (options.gradients) validEntries.push(...options.gradients)
   const loadTexture = particleTextureLoader(gltf.scene, parser)
+  const atlasView = particleAtlasViews(gltf.scene)
   for (const entry of validEntries) {
     loadTexture(entry.texture)
     if (entry.flow) loadTexture(entry.flow.texture)
@@ -388,7 +443,9 @@ export async function buildAmbientSprites(
     let material: THREE.ShaderMaterial | undefined
     let geometry: THREE.PlaneGeometry | undefined
     try {
-      material = makeSpriteMaterial(entry, texture, flow, noise, mask)
+      if (entry.gradient && (!(texture instanceof THREE.Texture)
+          || !linearParticleSampler(texture, THREE.ClampToEdgeWrapping))) continue
+      material = makeSpriteMaterial(entry, texture, flow, noise, mask, atlasView)
       material.userData.startEvent = entry.startEvent
       bindEffectCues(material, entry)
       geometry = new THREE.PlaneGeometry()

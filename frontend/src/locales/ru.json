@@ -2507,6 +2507,7 @@
     "appearance_state_ammo-bay": "Подрыв боеукладки",
     "appearance_state_ram": "Уничтожение тараном",
     "appearance_state_destroyed": "Танк уничтожен",
+    "appearance_state_destroyed-idle": "Уничтожение с анимацией ожидания (пример)",
     "appearance_state_hit": "Попадание",
     "appearance_state_no-penetration": "Броня не пробита",
     "appearance_state_ricochet": "Рикошет",

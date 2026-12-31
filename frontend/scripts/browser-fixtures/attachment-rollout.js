@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { checkDestroyedIdle, checkPaintGradients } from './paint-preview.js'
 import { modelJoints } from './preview-joints.js'
 import { verifyRestPose } from './attachment-rest.js'
 import { verifyIdlePreview } from './attachment-idle.js'
@@ -424,6 +425,8 @@ async function renderPart(renderer, sample) {
     host.renderScene(renderer, camera)
     const firstFrame = { rates: { ...rates }, sprites: { ...sprites }, meshes: { ...meshes } }
     const draws = renderer.info.render.calls
+    const gradients = sample.preset && checkPaintGradients(renderer, view, model, camera, label)
+    const destroyedIdle = checkDestroyedIdle(renderer, view, model, camera, sample, label, status)
     const garage = sample.garage ? verifyGarage(renderer, view, camera, model, sample) : undefined
     const restPreview = verifyRestPose(renderer, view, model, sample, camera, label, status)
     const motionPoses = await verifyMotionPoses(view, model, sample, label)
@@ -450,7 +453,7 @@ async function renderPart(renderer, sample) {
     const speedPreview = await verifySpeedPreview(sample, model, view, renderer, camera, label)
     const idlePreview = await verifyIdlePreview(sample, view, label)
     if (renderer.getContext().getError() !== 0) throw new Error('WebGL 错误 ' + label)
-    return { file, state, scene: sample.scene, speedPreview, idlePreview, restPreview, partial: status === 'unsupported',
+    return { file, state, scene: sample.scene, speedPreview, idlePreview, restPreview, gradients, destroyedIdle, partial: status === 'unsupported',
       draws, fades, history, nested, paths, sockets, switches, branches, socketBursts, droppedCurves, ...firstFrame, pulseReads, meshBirths, spriteBirths, rateBirths, motionPoses, effectCues, garage }
   } finally {
     host.dispose()

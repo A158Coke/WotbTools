@@ -64,6 +64,8 @@ async function probe(origin, samples, render) {
       motionPoses: results.flatMap(row => row.motionPoses ?? []),
       effectCues: results.flatMap(row => row.effectCues ?? []),
       rateBirths: results.flatMap(row => row.rateBirths ?? []),
+      gradients: results.flatMap(row => row.gradients ?? []),
+      destroyedIdle: results.flatMap(row => row.destroyedIdle ?? []),
       speedPreviews: results.flatMap(row => row.speedPreview ?? []),
       idlePreviews: results.flatMap(row => row.idlePreview ?? []),
       restPreviews: results.flatMap(row => row.restPreview ?? []),

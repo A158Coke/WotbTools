@@ -1,10 +1,7 @@
 import * as THREE from 'three'
 import { sampleHeightBlend } from './shader-check-height-blend.js'
 import { sampleParticleDepth, verifyClearedBurst, verifyPulseSteps } from './shader-check-particle-depth.js'
-import { verifyMeshErosion } from './shader-check-mesh-erosion.js'
-import { verifyGarageFog } from './shader-check-garage-fog.js'
-import { verifyRateFlow } from './shader-check-rate-flow.js'
-import { verifyWorldForces } from './shader-check-world-forces.js'
+import { checkPixelSamples } from './shader-check-samples.js'
 import {
   makeLightmappedMaterial, makeBlendLayerMaterial, makeSkyMaterial,
   makeBillboardMaterial, makeBlendByAngleMaterial, makeSpeedtreeStaticMaterial, makeWaterMaterial,
@@ -466,13 +463,7 @@ ambientScene.add(spriteMesh, flowSpriteMesh, curveSpriteMesh, particleMesh)
   verifyClearedBurst(renderer)
   verifyClearedBurst(logRenderer)
   built.push('clear-on-restart', 'clear-on-restart(logdepth)')
-  const erosionChecks = verifyMeshErosion(renderer) + verifyMeshErosion(logRenderer)
-  built.push('mesh alpha erosion (normal + logdepth, ' + erosionChecks + ' samples)')
-  const garageSamples = verifyGarageFog(renderer) + verifyGarageFog(logRenderer)
-  built.push('garage fog (normal + logdepth, ' + garageSamples + ' samples)')
-  built.push('rate flow, noise, point gravity and detached bursts (normal + logdepth, ' + (await verifyRateFlow(renderer) + await verifyRateFlow(logRenderer)) + ' samples)')
-  const worldChecks = verifyWorldForces(renderer) + verifyWorldForces(logRenderer)
-  built.push('ordered world forces (normal + logdepth, ' + worldChecks + ' samples)')
+  built.push(...await checkPixelSamples(renderer, logRenderer))
   const heightBlend = [
     { scenario: 'height-blend', samples: sampleHeightBlend(renderer) },
     { scenario: 'height-blend-scaled-logdepth', samples: sampleHeightBlend(logRenderer, true) },

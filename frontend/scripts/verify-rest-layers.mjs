@@ -7,7 +7,7 @@ const counts = {
   ambientParticles: 'rendered', ambientSprites: 'rendered_sprite', wotbPathStripes: 'rendered_socket_stripe',
 }
 const otherLayers = ['wotbJointBursts', 'wotbSparseMeshes', 'wotbDetachedMeshes', 'wotbDetachedRates',
-  'wotbSpeedRates', 'wotbNestedRates', 'ambientMeshParticles', 'attachmentStripes']
+  'wotbSpeedRates', 'wotbNestedRates', 'ambientMeshParticles', 'attachmentStripes', 'wotbGradientSprites']
 
 function resolveEmitters(source) {
   const resolve = emitterRefs(source)

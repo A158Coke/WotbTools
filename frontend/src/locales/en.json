@@ -2507,6 +2507,7 @@
     "appearance_state_ammo-bay": "Ammo rack destroyed",
     "appearance_state_ram": "Enemy rammed",
     "appearance_state_destroyed": "Tank destroyed",
+    "appearance_state_destroyed-idle": "Destroyed with idle animation (preview)",
     "appearance_state_hit": "Enemy hit",
     "appearance_state_no-penetration": "Armor not penetrated",
     "appearance_state_ricochet": "Ricochet",

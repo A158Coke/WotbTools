@@ -55,6 +55,24 @@ export function frameTexture(frames: AmbientParticles['frames']) {
   return texture
 }
 
+// GLTFLoader can return one atlas to concurrent builders or later scenes.
+// Validate the original sampler before requesting a data view. Never change
+// the parser's color space, even when a legacy layer needs raw channels.
+export function particleAtlasViews(scene?: ParsedGltf['scene']) {
+  const views = new Map<Texture, Texture>()
+  return (texture: Texture) => {
+    if (!(texture instanceof Texture) || texture.colorSpace === NoColorSpace) return texture
+    let view = views.get(texture)
+    if (!view) {
+      view = texture.clone()
+      view.colorSpace = NoColorSpace
+      if (scene) registerTextureDependency(scene, view)
+      views.set(texture, view)
+    }
+    return view
+  }
+}
+
 // Keep the cache local to this build. A prefetched texture belongs to its
 // source scene even if a sibling texture fails and no mesh is created.
 export function particleTextureLoader(scene: ParsedGltf['scene'], parser: NonNullable<ParsedGltf['parser']>) {

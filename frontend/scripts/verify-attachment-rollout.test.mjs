@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { verifyGarages } from './verify-garage-rollout.mjs'
 import { collectSupport, openMapExamples, verifySceneBindings } from './verify-scene-assets.mjs'
-import { companionSamples, verifyRollout, verifyCamouflage } from './verify-attachment-rollout.mjs'
+import { companionSamples, presetStates, verifyRollout, verifyCamouflage } from './verify-attachment-rollout.mjs'
 
 const roots = []
 const render = vi.hoisted(() => vi.fn())
@@ -432,6 +432,21 @@ it('derives unused tracks from complete owner skins, refusing a consistent but m
   tracks[0].targets[0] = 4
   clip.channels[0].target.node = 4
   expect(verify).toThrow('Wrong motion joint binding')
+})
+
+it('requires an explicit partial flag on each destroyed-idle registration before applying preset defaults', async () => {
+  const states = { destroyed: { scene: 0 }, 'destroyed-idle': { scene: 1, partial: true } }
+  const { candidate, writePresetIndex } = fixture(states)
+  const preview = { file: 'parts/next.glb', partial: true, states }
+  expect(presetStates(preview)).toEqual([
+    ['destroyed', { scene: 0, partial: true }], ['destroyed-idle', { scene: 1, partial: true }],
+  ])
+  for (const row of [{ scene: 1 }, { scene: 1, partial: false }]) {
+    const other = { ...preview, states: { ...states, 'destroyed-idle': row } }
+    expect(() => presetStates(other)).toThrow('destroyed-idle requires explicit partial')
+    writePresetIndex([{ key: 'A', presets: { 1: { preview }, 2: { preview: other } } }])
+    await expect(verifyCamouflage(candidate)).rejects.toThrow('destroyed-idle requires explicit partial')
+  }
 })
 
 it('validates the scene set of every shared camouflage registration and keeps export errors visible', async () => {
