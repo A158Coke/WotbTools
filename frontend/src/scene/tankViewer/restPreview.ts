@@ -4,13 +4,17 @@ import { validMotionClock } from '../motionClock.js'
 
 // Only this explicitly selected state supplies all three neutral controls.
 // Never interpret a missing channel in the ordinary battle as zero.
-export function validRestPreview(model: Object3D, clips: AnimationClip[], part: AttachmentPart, state?: AttachmentState) {
+export function validRestPreview(model: Object3D, clips: AnimationClip[], part: AttachmentPart,
+  state: AttachmentState | undefined, sceneCount: number) {
   const data = model.userData, proof = data.wotbRestPreview, support = data.wotbPreviewSupport
   if (state !== 'battle-rest' || !part.states) {
     return proof === undefined && support?.requiresRestInputs === undefined
   }
   const neutral = part.states[state], battle = part.states.battle
   if (!neutral || neutral.partial !== true || !battle || !('scene' in battle) || !('scene' in neutral)
+      || 'file' in neutral || 'file' in battle
+      || !Number.isSafeInteger(battle.scene) || battle.scene < 0 || battle.scene >= sceneCount
+      || !Number.isSafeInteger(neutral.scene) || neutral.scene < 0 || neutral.scene >= sceneCount
       || neutral.scene === battle.scene || proof?.schema !== 1 || proof.signal !== 'TankAliveInBattle'
       || support?.schema !== 1 || support.requiresRestInputs !== true || support.partial !== true || support.actionPartial !== true
       || clips.length !== 2 || !Array.isArray(proof.observations) || proof.observations.length !== 3) return false

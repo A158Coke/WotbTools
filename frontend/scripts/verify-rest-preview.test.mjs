@@ -94,6 +94,56 @@ function programs() {
   return { outer, host, intro }
 }
 
+function restLayers(source, json, support, host) {
+  const high = 'Quality: [HIGH,HIGHEST]'
+  const active = [false, true, true, false], distances = [2, 25, 60, 100]
+  const timing = { duration: 10, lod: { active, distances }, repeatCount: 1, blend: 'alpha' }
+  const basic = { activeLODS: active, blending: 1, life: 2, startTime: 0, endTime: .5,
+    isLooped: false, layerType: 'particles', particleOrientation: 1, loopSpriteAnimation: true, enableFrameBlend: false }
+  const instance = id => ({ 'emitter.id': id, 'emitter.quality': 'Default' })
+  const inputs = [
+    [instance(10), { 'emitter.id': 11, 'emitter.quality': high }],
+    [instance(12)],
+  ]
+  for (const [i, actor] of host['#hierarchy'].entries()) {
+    const fx = actor['#hierarchy'][0].components
+    fx[0]['pe.emitters'] = [{ 'emitter.data': inputs[i] }]
+    fx[0]['pe.effectDuration'] = 10
+    fx[0]['pe.repeatsCount'] = 0xffffffff
+    fx[0]['pe.stopWhenEmpty'] = false
+    fx[0]['pe.startFromTime'] = i
+    fx[fx.count++] = part('Lod', { 'lc.loddist': { distance0: 2, distance1: 25, distance2: 60, distance3: 100 } })
+  }
+  const idle = host['#hierarchy'][1].components
+  idle[idle.count++] = part('SkeletonJointBinding', { map: { 0: { entityUid: 'fx', jointUid: 'root' } } })
+  const outer = { ...basic, layerType: 'superEmitter', isSingle: false, number: 3,
+    innerEmitter: { layers: [{ isDisabled: true },
+      { ...basic, layerType: 'particlesStripe', stripeLifetime: .75, name: 'trail' }] },
+    forces: [{ forceIsActive: true, forceType: 'wind', worldAlign: true, startTime: 0, endTime: 5,
+      dragForceTimingType: 'ovr_layer' }] }
+  const emit = (id, info) => ({ '##name': 'ParticleEmitterNode', '#id': id, ...info })
+  source['#dataNodes'] = [
+    emit(10, { layers: [{ ...basic, isSingle: false, number: 2 }] }),
+    emit(11, { clone: true, 'reference.id': 10 }),
+    emit(12, { layers: [{ ...basic, isSingle: true, isLooped: true, loopEndTime: 10 }, outer] }),
+  ]
+  const rate = { ...timing, offset: .5, life: 2, lifeVariation: 0, particles: true,
+    restSource: { entity: 17, quality: high, emitter: 0, layer: 0 }, count: 2, countVariation: 0,
+    spawnWindow: [0, .5], frameFPS: 0, loopFrames: true, blendFrames: false }
+  const sprite = { ...timing, offset: 4, prewarm: 1, life: 2, nativeLife: true, playOnce: true,
+    restSource: { entity: 19, quality: 'Default', emitter: 0, layer: 0 },
+    start: 0, end: 10, fps: 0, loopFrames: true, blendFrames: false }
+  const stripe = { ...timing, offset: 4, prewarm: 1, name: 'trail', life: .75, opacityDuration: 2,
+    restSource: { entity: 19, quality: 'Default', emitter: 0, layer: 1, inner: 1 }, start: 0, end: 10,
+    parent: { rate: 3, rateVariation: 0, life: 2, lifeVariation: 0, start: 0, end: .5,
+      forces: [{ kind: 'wind', world: true, timing: 'ovr_layer', window: [0, 5] }] } }
+  json.nodes[1].extras.ambientParticles = [rate]
+  json.nodes[4].extras.ambientSprites = [sprite]
+  json.nodes[5].extras = { wotbPathStripes: { schema: 1, layers: [stripe] } }
+  support.particles = { rendered: 1, rendered_sprite: 1, rendered_socket_stripe: 1, approximate_socket_wind: 1 }
+  return { sprite, rate, stripe, outer, inputs, emitters: source['#dataNodes'] }
+}
+
 function fixture() {
   const scripts = programs()
   const receivers = [{ owner: 3, entry: 'select', at: 0 }, { owner: 8, entry: 'begin', at: 0 }]
@@ -108,7 +158,7 @@ function fixture() {
   const extras = { wotbPreviewSupport: support, wotbRestPreview: proof, wotbPreviewAnimations: [0, 1],
     wotbAttachmentDuration: 4, wotbAttachmentMotion: {} }
   const scene = { extras, nodes: [0] }
-  const json = { scenes: [scene], nodes: [{ name: 'controller', children: [] }], animations: [], skins: [], accessors: [], bufferViews: [] }
+  const json = { scenes: [scene, { nodes: [] }], nodes: [{ name: 'controller', children: [] }], animations: [], skins: [], accessors: [], bufferViews: [] }
   const table = part('Action', { 'ac.actionCount': 2 })
   const host = entity(8, 'controller', [scenario('host'), table, part('StateSwitcher', {
     'ssc.activeState': 1, 'ssc.state0': 'enter', 'ssc.state1': 'loop', 'ssc.statesCount': 2,
@@ -164,8 +214,9 @@ function fixture() {
   const doc = { json, resources: { [GLB_BUFFER]: new Uint8Array(new Float32Array(values).buffer) } }
   const read = path => data.get(path) ?? JSON.stringify(path === 'effects/index.json' ? index : source)
   const registrations = [1, 2].map(() => ({ state: 'battle-rest', part: { source: support.source,
-    states: { 'battle-rest': { scene: 0, partial: true } } } }))
+    states: { battle: { scene: 1 }, 'battle-rest': { scene: 0, partial: true } } } }))
   return { host, table, scripts, data, index, proof, support, extras, json, registrations,
+    ...restLayers(source, json, support, host),
     check: () => verifyRestPreview(doc, scene, registrations, read) }
 }
 
@@ -181,6 +232,16 @@ it('uses actual clips before, at and after the transition, missing draw and seco
   }
   expect(samples.some(s => s.at > 3.999 && s.at < 4 && s.role === 'opening')).toBe(true)
   expect(samples.some(s => s.at > 6 && s.at < 6.001 && s.expected[0][2][0] > 0)).toBe(true)
+})
+
+it('checks a separate regular battle scene even on the second registration', () => {
+  for (const battle of [undefined, { file: 'legacy.glb' }, { scene: 0 }, { scene: -1 }, { scene: 2 },
+    { scene: .5 }, { scene: '1' }, { scene: 1, file: 'other.glb' }]) {
+    const f = fixture()
+    if (battle) f.registrations[1].part.states.battle = battle
+    else delete f.registrations[1].part.states.battle
+    expect(f.check).toThrow('Invalid battle-rest registration')
+  }
 })
 
 it('requires every registration and the unresolved input diagnostic', () => {
@@ -229,4 +290,52 @@ it('rejects altered source pins, nonzero sensor inputs, shifted starts or swappe
     change(f)
     expect(f.check, String(change)).toThrow()
   }
+})
+
+it('tracks every enabled source layer through quality selection, clone resolution, sockets and actual clocks', () => {
+  const original = fixture()
+  expect(original.check().particles).toEqual([{ entity: 17, at: .5, repeats: 1 }, { entity: 19, at: 4, repeats: 1 }])
+  for (const change of [
+    f => { delete f.json.nodes[1].extras.ambientParticles },
+    f => { delete f.json.nodes[4].extras.ambientSprites },
+    f => { delete f.json.nodes[5].extras.wotbPathStripes },
+    f => { f.json.nodes[4].extras.ambientSprites.push(f.sprite) },
+    f => { f.extras.ambientParticles = [f.rate] },
+    f => { f.json.nodes[1].extras.ambientSprites = f.json.nodes[4].extras.ambientSprites
+      delete f.json.nodes[4].extras.ambientSprites },
+    f => { f.json.nodes[2].extras = f.json.nodes[5].extras
+      delete f.json.nodes[5].extras },
+    f => { f.host['#hierarchy'][1].components[2].map[0].jointUid = 'other' },
+    f => { f.host['#hierarchy'][0]['#hierarchy'][0].components[0]['pe.repeatsCount'] = 0 },
+    f => { f.inputs[0].push(f.inputs[0][1]) },
+    f => { f.emitters[1]['reference.id'] = 11 },
+    f => { f.emitters[0].layers.push({ ...f.emitters[0].layers[0] }) },
+    f => { f.outer.innerEmitter.layers[1].isDisabled = true },
+    f => { delete f.rate.restSource }, f => { f.rate.restSource.quality = 'Default' },
+    f => { f.sprite.restSource.entity = 17 }, f => { f.stripe.restSource.inner = 0 },
+    f => { f.stripe.restSource.layer = 0 }, f => { f.sprite.restSource.emitter++ },
+    f => { f.rate.spawnWindow[0] = .1 }, f => { f.rate.count++ }, f => { f.rate.offset = 0 },
+    f => { f.rate.repeatCount++ }, f => { f.rate.duration++ }, f => { f.sprite.offset = 0 },
+    f => { f.sprite.prewarm++ }, f => { f.sprite.playOnce = false }, f => { f.sprite.end = .5 },
+    f => { f.stripe.parent.end++ }, f => { f.stripe.offset++ }, f => { f.stripe.opacityDuration++ },
+    f => { f.stripe.parent.forces[0].world = false }, f => { f.rate.effectCues = { keys: [[0, false]] } },
+    f => { delete f.support.particles.approximate_socket_wind }, f => { f.support.particles.rendered++ },
+  ]) {
+    const f = fixture()
+    change(f)
+    expect(f.check, String(change)).toThrow()
+  }
+})
+
+it('counts one world-wind limitation per parent while verifying every child clock', () => {
+  const f = fixture()
+  f.outer.innerEmitter.layers.push({ ...f.outer.innerEmitter.layers[1], name: 'second' })
+  const next = structuredClone(f.stripe)
+  next.name = 'second'
+  next.restSource.inner = 2
+  f.json.nodes[5].extras.wotbPathStripes.layers.push(next)
+  f.support.particles.rendered_socket_stripe++
+  expect(f.check).not.toThrow()
+  next.parent.forces[0].window[1]++
+  expect(f.check).toThrow()
 })

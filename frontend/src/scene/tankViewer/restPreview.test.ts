@@ -31,9 +31,9 @@ it('keeps the stationary example opt-in even if the regular battle is unavailabl
   expect(selectAppearancePreviewState(['battle-rest', 'battle'], false)).toBe('battle')
   expect(selectAppearancePreviewState(['battle-rest', 'battle'], false, 'battle-rest')).toBe('battle-rest')
   const x = trial()
-  expect(validRestPreview(x.model, x.clips, x.part, 'battle-rest')).toBe(true)
-  expect(validRestPreview(x.model, x.clips, x.part, 'battle')).toBe(false)
-  expect(validRestPreview(new Group(), [], x.part, 'battle')).toBe(true)
+  expect(validRestPreview(x.model, x.clips, x.part, 'battle-rest', 3)).toBe(true)
+  expect(validRestPreview(x.model, x.clips, x.part, 'battle', 3)).toBe(false)
+  expect(validRestPreview(new Group(), [], x.part, 'battle', 3)).toBe(true)
 })
 
 it('rejects mixed signals, repeated or absent inputs and incorrect clock or limitation flags', () => {
@@ -49,9 +49,12 @@ it('rejects mixed signals, repeated or absent inputs and incorrect clock or limi
     x => { x.model.userData.wotbAttachmentMotion.idle[0].repeats = 1 },
     x => { x.support.actionPartial = false },
     x => { x.part.states!.battle = { scene: 2 } },
+    x => { x.part.states!.battle = { scene: -1 } },
+    x => { x.part.states!.battle = { scene: 3 } },
+    x => { delete x.part.states!.battle },
   ] as ((x: ReturnType<typeof trial>) => void)[]) {
     const x = trial()
     change(x)
-    expect(validRestPreview(x.model, x.clips, x.part, 'battle-rest')).toBe(false)
+    expect(validRestPreview(x.model, x.clips, x.part, 'battle-rest', 3)).toBe(false)
   }
 })

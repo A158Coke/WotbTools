@@ -1,3 +1,5 @@
+import { verifyRestParticles } from './rest-particles.js'
+
 // The two branches can reuse joint names. Resolve each target only under
 // the selected actor and check that its skin is actually submitted.
 export function verifyRestPose(renderer, view, model, sample, camera, label, status) {
@@ -59,5 +61,6 @@ export function verifyRestPose(renderer, view, model, sample, camera, label, sta
     for (const reset of restore) reset()
     view.host.show(0)
   }
-  return { label, samples, submissions, checks }
+  const particles = verifyRestParticles(renderer, view, model, plan, camera, label)
+  return { label, samples, submissions, checks, particles }
 }

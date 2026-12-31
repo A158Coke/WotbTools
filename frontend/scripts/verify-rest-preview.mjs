@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { posix } from 'node:path'
 import { bindClip, call, component, graph, member, one, script, self, sourceClock } from './verify-idle-choice.mjs'
 import { sourceScene } from './verify-ignored-actions.mjs'
+import { verifyRestLayers } from './verify-rest-layers.mjs'
 import { sceneNodes } from './verify-scene-assets.mjs'
 
 const signal = 'TankAliveInBattle'
@@ -206,7 +207,7 @@ function clipFor(doc, actors, actor, clips, support, read) {
     const [index, property, value] = sample(frame)
     return [joints[index], property, value]
   })
-  return { name: actor.name, file: clip.name, duration, channels, skinId, visible: json.nodes[id].extras.wotbAttachmentVisibility }
+  return { id, name: actor.name, file: clip.name, duration, channels, skinId, visible: json.nodes[id].extras.wotbAttachmentVisibility }
 }
 
 // The fixture continues the declared idle loop past the unobserved draw.
@@ -241,9 +242,12 @@ export function verifyRestPreview(doc, scene, registrations, read) {
   const sceneIndex = json.scenes.indexOf(scene)
   assert(sceneIndex >= 0 && registrations.length)
   for (const { part, state } of registrations) {
-    const row = part.states?.[state]
+    const row = part.states?.[state], battle = part.states?.battle
+    assert(battle && !Object.hasOwn(battle, 'file') && Number.isSafeInteger(battle.scene)
+      && battle.scene >= 0 && json.scenes[battle.scene] && battle.scene !== sceneIndex
+      && !json.scenes[battle.scene].extras?.wotbRestPreview, 'Invalid battle-rest registration')
     assert(state === 'battle-rest' && part.source === support.source && row?.partial === true
-      && row.scene === sceneIndex && !part.hangarOnly, 'Invalid battle-rest registration')
+      && !Object.hasOwn(row, 'file') && row.scene === sceneIndex && !part.hangarOnly, 'Invalid battle-rest registration')
   }
   for (const key of ['wotbAttachmentRelayPeriod', 'wotbAttachmentOnce', 'wotbAttachmentLoopStart', 'wotbAttachmentHideAt',
     'wotbAttachmentParticleLoop', 'wotbPreviewDelay', 'wotbIdlePreview', 'wotbTurretMotion']) {
@@ -279,5 +283,8 @@ export function verifyRestPreview(doc, scene, registrations, read) {
   expected.particles = particleStarts(host.actor, [expected.opening, expected.idle])
   expected.nextDraw = alarmDraw(host, idle.start, first.duration)
   assert.deepEqual(proof, expected, 'Rest preview does not match its source')
-  return plan(first, loop, expected.nextDraw.at)
+  verifyRestLayers(json, scene, source, expected.particles, [
+    { actor: opening, clip: first }, { actor: idle.actor, clip: loop },
+  ])
+  return { ...plan(first, loop, expected.nextDraw.at), particles: proof.particles }
 }

@@ -114,7 +114,7 @@ export function sourceScene(proof, read) {
 
 // A single-target dispatch can only be reinstated if every matching
 // direct child is the same inert leaf, including the bound emitter data.
-function emitterRefs(scene) {
+export function emitterRefs(scene) {
   const all = new Map()
   for (const node of scene['#dataNodes']) {
     const raw = node['#id']

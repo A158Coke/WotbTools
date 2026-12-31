@@ -351,7 +351,7 @@ export function createAppearanceScene(deps: {
           const indices = selected?.userData.wotbPreviewAnimations
           const clips = previewAnimations(animations, indices, slot!.scene !== undefined && scenes.length > 1)
           const plan = selected && clips && idlePlan(selected, clips, slot!.part, state, idle)
-          if (!selected || !clips || plan === false || !validRestPreview(selected, clips, slot!.part, state)) {
+          if (!selected || !clips || plan === false || !validRestPreview(selected, clips, slot!.part, state, scenes.length)) {
             disposeModelScenes(scenes, deps.disposeDetachedModel)
             return null
           }
