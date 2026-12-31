@@ -154,10 +154,10 @@ describe('armor appearance picker', () => {
     }
   })
 
-  it('only replays an explicitly selected preview speed for an active, supported state', async () => {
-    const part = (speedPreview: unknown, hangarOnly = false) => ({
+  function mountPreviewControls(flag: 'speedPreview' | 'idlePreview') {
+    const part = (enabled: unknown, hangarOnly = false) => ({
       file: 'prop.glb', hangarOnly, states: {
-        garage: { scene: 0 }, battle: { scene: 1, speedPreview }, kill: { scene: 2, speedPreview },
+        garage: { scene: 0 }, battle: { scene: 1, [flag]: enabled }, kill: { scene: 2, [flag]: enabled },
         destroyed: { scene: 3 },
       },
     })
@@ -168,7 +168,7 @@ describe('armor appearance picker', () => {
       '/camouflage/index.json': { schema: 1, profile: 'runtime', items: [] },
       '/attachments/index.json': { schema: 1, items: [
         item('active', part(undefined), part(true)), item('alternate', part(true)),
-        item('legacy', part(undefined)), item('invalid', part('true')), item('inactive', part(true, true)),
+        item('legacy', part(undefined)), item('invalid', part('true')), item('inactive', part(undefined), part(true, true)),
       ] },
       '/garage/index.json': { schema: 1, scenes: [{ id: 'room', names: {}, file: 'room.glb' }] },
       '/camouflage/icons.json': {},
@@ -176,7 +176,11 @@ describe('armor appearance picker', () => {
     const fetchJson = vi.spyOn(assetProvider, 'json').mockImplementation(async <T,>(url: string) => indexes[url] as T)
     const apply = vi.fn().mockResolvedValue({})
     const i18n = createI18n({ legacy: false, locale: 'en', missingWarn: false, fallbackWarn: false,
-      messages: { en: { armor: { appearance_preview_speed_unset: 'Not specified' },
+      messages: { en: { armor: {
+        appearance_preview_speed_unset: 'Not specified', appearance_preview_idle_end: 'After idle',
+        appearance_preview_idle_unset: 'No simulation', appearance_preview_idle_repeat: 'Repeat idle',
+        appearance_preview_idle_alternate: 'Play alternate animation',
+      },
         agentTanks: { units: { KILOMETER_PER_HOUR: 'km/h' } } } } })
     const wrapper = shallowMount(ArmorAppearanceControls, {
       props: { tankId: 1, ready: true, apply }, global: { plugins: [i18n] },
@@ -187,8 +191,13 @@ describe('armor appearance picker', () => {
       await flushPromises()
     }
     const state = '[data-testid="armor-attachment-preview-state"]'
-    const speed = '[data-testid="armor-attachment-preview-speed"]'
     const last = () => apply.mock.calls.at(-1)![0]
+    return { wrapper, choose, state, last, fetchJson, apply }
+  }
+
+  it('only replays an explicitly selected preview speed for an active, supported state', async () => {
+    const { wrapper, choose, state, last, fetchJson } = mountPreviewControls('speedPreview')
+    const speed = '[data-testid="armor-attachment-preview-speed"]'
     try {
       await flushPromises()
       expect(wrapper.find(speed).exists()).toBe(false)
@@ -228,6 +237,53 @@ describe('armor appearance picker', () => {
         await choose(key)
         expect(wrapper.find(speed).exists()).toBe(false)
         expect(last()).not.toHaveProperty('attachmentSpeedKmh')
+      }
+    } finally {
+      wrapper.unmount()
+      fetchJson.mockRestore()
+    }
+  })
+
+  it('replays only an explicit idle outcome and clears it when the active part changes', async () => {
+    const { wrapper, choose, state, last, fetchJson, apply } = mountPreviewControls('idlePreview')
+    const idle = '[data-testid="armor-attachment-preview-idle"]'
+    try {
+      await flushPromises()
+      expect(wrapper.find(idle).exists()).toBe(false)
+      await choose('active')
+      expect(last()).not.toHaveProperty('attachmentIdleChoice')
+      expect(wrapper.find('[data-testid="armor-attachment-preview-speed"]').exists()).toBe(false)
+      expect(wrapper.get(idle).findAll('option').map(option => [option.attributes('value'), option.text()]))
+        .toEqual([['stop', 'No simulation'], ['repeat', 'Repeat idle'], ['alternate', 'Play alternate animation']])
+      await wrapper.get(idle).setValue('repeat')
+      expect(last()).toMatchObject({ attachmentIdleChoice: 'repeat', attachmentReplay: 1, paintReplay: 0 })
+      const calls = apply.mock.calls.length
+      await wrapper.get(idle).trigger('change')
+      expect(apply).toHaveBeenCalledTimes(calls)
+      await wrapper.get(state).setValue('kill')
+      expect(last()).toMatchObject({ attachmentIdleChoice: 'repeat', attachmentState: 'kill' })
+      await wrapper.get(idle).setValue('alternate')
+      expect(last()).toMatchObject({ attachmentIdleChoice: 'alternate', attachmentReplay: 2 })
+      await wrapper.get(idle).setValue('stop')
+      expect(last()).not.toHaveProperty('attachmentIdleChoice')
+      expect(last().attachmentReplay).toBe(3)
+      await wrapper.get(idle).setValue('repeat')
+      await wrapper.get(state).setValue('destroyed')
+      expect(wrapper.find(idle).exists()).toBe(false)
+      expect(last()).not.toHaveProperty('attachmentIdleChoice')
+      await wrapper.get(state).setValue('battle')
+      expect(last()).not.toHaveProperty('attachmentIdleChoice')
+      await wrapper.get(idle).setValue('alternate')
+      await choose('alternate')
+      expect(last()).not.toHaveProperty('attachmentIdleChoice')
+      await wrapper.get(idle).setValue('repeat')
+      await wrapper.setProps({ tankId: 2 })
+      await choose('alternate')
+      expect(last()).not.toHaveProperty('attachmentIdleChoice')
+      for (const key of ['legacy', 'inactive', 'invalid']) {
+        await choose(key)
+        expect(wrapper.find(idle).exists()).toBe(false)
+        expect(last()).not.toHaveProperty('attachmentIdleChoice')
       }
     } finally {
       wrapper.unmount()

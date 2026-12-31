@@ -10,6 +10,9 @@ const finite = Number.isFinite
 const { clamp } = THREE.MathUtils
 const dt = 1 / particleHz
 const randomTableSize = 1024
+// DAVA world coordinates (x, y, z) map to Three (x, z, -y) independently
+// of the tank, turret and attachment transforms.
+const davaWorldToThree = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2)
 const f32 = Math.fround
 const nativeColor = (v: number) => Math.trunc(f32(f32(clamp(v, 0, 1)) * 255)) / 255
 
@@ -112,7 +115,7 @@ function advanceParent(trail: Trail, parent: Parent, time: number, age: number, 
   return false
 }
 
-function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | null, root: THREE.Object3D) {
+function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | null) {
   const parent = p.parent
   const maxTrails = parent ? Math.ceil((parent.rate + parent.rateVariation) * (parent.life + parent.lifeVariation + p.life)) + 2 : 1
   const pointTicks = ticksUntil(p.life)
@@ -145,7 +148,7 @@ function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | n
   const scratch = new THREE.Vector3(), along = new THREE.Vector3(), across = new THREE.Vector3(),
     origin = new THREE.Vector3(), head = new THREE.Vector3(), forward = new THREE.Vector3()
   const originQuat = new THREE.Quaternion(), originScale = new THREE.Vector3()
-  const worldToLocal = new THREE.Quaternion(), rootRotation = new THREE.Quaternion()
+  const worldToLocal = new THREE.Quaternion()
   const nodeVelocity = new THREE.Vector3().fromArray(p.nodeVelocity ?? [0, 0, 0])
   let now = 0
   geometry.setDrawRange(0, 0)
@@ -209,8 +212,9 @@ function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | n
     mesh.updateWorldMatrix(true, false)
     mesh.matrixWorld.decompose(origin, originQuat, originScale)
     if (parent?.cone !== undefined) {
-      root.getWorldQuaternion(rootRotation)
-      worldToLocal.copy(originQuat).invert().multiply(rootRotation)
+      // Speed is stored in the moving socket's local frame. Convert the
+      // world impulse once at the pose of this step, without joint scale.
+      worldToLocal.copy(originQuat).invert().multiply(davaWorldToThree)
     }
   }
 
@@ -349,8 +353,8 @@ function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | n
   return { mesh, advance, prepare, reset }
 }
 
-export async function buildAttachmentParticleStripes({ scene, parser, root = scene }: {
-  scene: THREE.Object3D; parser?: GLTF['parser']; root?: THREE.Object3D
+export async function buildAttachmentParticleStripes({ scene, parser }: {
+  scene: THREE.Object3D; parser?: GLTF['parser']
 }) {
   const group = new THREE.Group()
   group.name = 'AttachmentParticleStripes'
@@ -364,7 +368,7 @@ export async function buildAttachmentParticleStripes({ scene, parser, root = sce
       const noise = p.noise ? await parser.getDependency('texture', p.noise.texture).catch(() => null) : null
       if (noise instanceof THREE.Texture) registerTextureDependency(scene, noise)
       if (!(texture instanceof THREE.Texture) || (p.noise && !(noise instanceof THREE.Texture))) return null
-      return buildStripe(p, texture, noise, root)
+      return buildStripe(p, texture, noise)
     }))
     for (const stripe of built) {
       if (!stripe) continue

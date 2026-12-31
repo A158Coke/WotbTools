@@ -11,6 +11,8 @@ import { createProjectedPaintLoader } from './projectedPaint.js'
 import { setupAttachmentAnimation, setupCosmeticMotion } from './cosmeticMotion.js'
 import { setupParticleEffects } from './cosmeticParticles.js'
 import { setupCosmeticFades } from './cosmeticFades.js'
+import { validRestPreview } from './restPreview.js'
+import { idlePlan } from './idlePreview.js'
 import { setupCosmeticVisibility } from './cosmeticVisibility.js'
 import { setupAttachmentMaterials } from './attachmentMaterials.js'
 import type { Motion } from './cosmeticMotion.js'
@@ -328,17 +330,19 @@ export function createAppearanceScene(deps: {
       const state = selectAppearancePreviewState(states, !!garageChoice, selection.attachmentState)
       const inGarage = attachmentInGarage(state, !!garageChoice)
       const choice = selection.attachmentVariant
+      const idle = selection.attachmentIdleChoice
       const identity = JSON.stringify([base, tankId, attachmentChoice.key, state, inGarage,
-        selection.attachmentReplay ?? 0, { choice, speed: selection.attachmentSpeedKmh }, placement])
+        selection.attachmentReplay ?? 0, { choice, speed: selection.attachmentSpeedKmh, idle }, placement])
       work.push(['attachment', attachment.select(identity, async (isCurrent) => {
         if (!placement || placement.error || !placement.parts?.length) return null
         const parts = inGarage ? placement.parts : placement.parts.filter(part => !part.hangarOnly)
+        if (idle !== undefined && (!state || !parts.some(part => part.states?.[state]?.idlePreview === true))) return null
         const variants = attachmentVariants(parts, Math.random, state, choice)
         if (variants.length !== parts.length) return null
         const slots = parts.map((part, index) => {
           const anchor = part.anchor === null ? tank : tank.getObjectByName(part.anchor)
           if (!anchor || part.matrix.length !== 16 || !part.matrix.every(Number.isFinite)) return null
-          return { anchor, ...variants[index], local: new THREE.Matrix4().fromArray(part.matrix) }
+          return { anchor, part, ...variants[index], local: new THREE.Matrix4().fromArray(part.matrix) }
         })
         if (slots.some(slot => !slot)) return null
         const attached = await Promise.allSettled(slots.map(async slot => {
@@ -346,14 +350,15 @@ export function createAppearanceScene(deps: {
           const selected = slot!.scene === undefined ? model : scenes[slot!.scene]
           const indices = selected?.userData.wotbPreviewAnimations
           const clips = previewAnimations(animations, indices, slot!.scene !== undefined && scenes.length > 1)
-          if (!selected || !clips) {
+          const plan = selected && clips && idlePlan(selected, clips, slot!.part, state, idle)
+          if (!selected || !clips || plan === false || !validRestPreview(selected, clips, slot!.part, state)) {
             disposeModelScenes(scenes, deps.disposeDetachedModel)
             return null
           }
           const mount = new THREE.Group()
           mount.matrixAutoUpdate = false
           mount.add(selected)
-          return { ...slot!, mount, model: selected, animations: clips, parser, inactive: scenes.filter(scene => scene !== selected) }
+          return { ...slot!, mount, plan, model: selected, animations: clips, parser, inactive: scenes.filter(scene => scene !== selected) }
         }))
         const loaded = attached.flatMap(entry => entry.status === 'fulfilled' && entry.value ? [entry.value] : [])
         if (loaded.length !== slots.length) {
@@ -391,10 +396,11 @@ export function createAppearanceScene(deps: {
           effects = settled.flatMap(entry => entry.status === 'fulfilled' && entry.value ? [entry.value] : [])
           const failed = settled.find(entry => entry.status === 'rejected')
           if (failed) throw failed.reason
-          loaded.forEach(({ model, animations: clips }, index) => {
+          loaded.forEach(({ model, animations: clips, plan }, index) => {
             const result = settled[index]
             const effect = result.status === 'fulfilled' ? result.value : null
-            animations.push({ skeleton: setupAttachmentAnimation(model, clips), effect, visibility: setupCosmeticVisibility(model) })
+            animations.push({ skeleton: setupAttachmentAnimation(model, clips, undefined, plan?.motion), effect,
+              visibility: setupCosmeticVisibility(model, undefined, plan?.visibility) })
           })
           if (!isCurrent()) { rollback(); return null }
           layer = sceneLayer(scene, inactive)

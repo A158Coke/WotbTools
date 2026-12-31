@@ -55,7 +55,7 @@ export async function setupParticleEffects(
       }),
       buildAmbientSprites({ scene: target, parser }),
       buildAttachmentMeshParticles({ scene: target, parser }, undefined, { allowSparse, allowDetached: target === model && !mapParticles }),
-      buildAttachmentParticleStripes({ scene: target, parser, root: model }),
+      buildAttachmentParticleStripes({ scene: target, parser }),
       buildJointBursts(target, parser, !mapParticles && !!joint && sparseJoint(model, target, parser, joint)),
     ])
     const built = [particles, sprites, meshes, ribbons, bursts].filter(effect => effect.materials.length)
