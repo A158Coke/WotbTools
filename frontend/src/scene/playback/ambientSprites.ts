@@ -1,7 +1,6 @@
 import * as THREE from 'three'
-import { registerTextureDependency } from '../materialDispose.js'
 import { bindEffectCues, validEffectCues, type EffectCues } from './mapEffectClock.js'
-import { linearParticleSampler, particleTextureLoader } from './particleTextures.js'
+import { linearParticleSampler, particleAtlasViews, particleTextureLoader } from './particleTextures.js'
 import { matchesMapVariant } from '../variantFilter.js'
 import { alphaSegmentUniforms, spriteSegmentUniforms, validAlphaSegments } from './attachmentAlphaCurve.js'
 import { bindSinglePulse, pulseClock, validSingleLoop, type SingleLoop } from './singleParticleLoop.js'
@@ -275,7 +274,7 @@ export function gradientSprites(data: unknown): AmbientSprite[] | null {
 
 export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
   flowTexture?: THREE.Texture | null, noiseTexture?: THREE.Texture | null,
-  maskTexture?: THREE.Texture | null): THREE.ShaderMaterial {
+  maskTexture?: THREE.Texture | null, atlasView = particleAtlasViews()): THREE.ShaderMaterial {
   const { sprite: p, sizeCapacity } = fitVertexBudget(p0)
   const curve: Array<[number, number]> = Array.isArray(p.alpha) ? p.alpha : [[0, p.alpha]]
   const frameValues = new Float32Array(64 * 2 * 4)
@@ -288,7 +287,6 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
   frameData.magFilter = THREE.NearestFilter
   frameData.generateMipmaps = false
   frameData.needsUpdate = true
-  texture.colorSpace = THREE.NoColorSpace
   const material = new THREE.ShaderMaterial({
     defines: {
       SOFT_PARTICLES: p.softDepthSlope === undefined ? 0 : 1,
@@ -325,7 +323,7 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
       uEmitterOffset: { value: new THREE.Vector3(...(p.emitterOffset ?? [0, 0, 0])) },
       uFollowOffset: { value: new THREE.Vector3() },
       uSpriteBirth: { value: new THREE.Vector2(-1, 0) },
-      uSprite: { value: texture },
+      uSprite: { value: atlasView(texture) },
       uFlow: { value: flowTexture ?? null },
       uFlowRect: { value: new THREE.Vector4(...(p.flow?.rect ?? [0, 0, 1, 1])) },
       uFlowRateAndStrength: { value: new THREE.Vector2(p.flow?.speed ?? 0, p.flow?.strength ?? 0) },
@@ -419,7 +417,7 @@ export async function buildAmbientSprites(
     entry?.gradient === undefined && matchesMapVariant(entry, activeVariant) && ambientSprite(entry))
   if (options.gradients) validEntries.push(...options.gradients)
   const loadTexture = particleTextureLoader(gltf.scene, parser)
-  const linearViews = new Map<THREE.Texture, THREE.Texture>()
+  const atlasView = particleAtlasViews(gltf.scene)
   for (const entry of validEntries) {
     loadTexture(entry.texture)
     if (entry.flow) loadTexture(entry.flow.texture)
@@ -447,15 +445,7 @@ export async function buildAmbientSprites(
     try {
       if (entry.gradient && (!(texture instanceof THREE.Texture)
           || !linearParticleSampler(texture, THREE.ClampToEdgeWrapping))) continue
-      // An ordinary sprite can share this atlas with another scene. Keep
-      // the original color space intact for later gradient validation.
-      if (texture instanceof THREE.Texture && texture.colorSpace !== THREE.NoColorSpace && !linearViews.has(texture)) {
-        const view = texture.clone()
-        view.colorSpace = THREE.NoColorSpace
-        registerTextureDependency(gltf.scene, view)
-        linearViews.set(texture, view)
-      }
-      material = makeSpriteMaterial(entry, linearViews.get(texture) ?? texture, flow, noise, mask)
+      material = makeSpriteMaterial(entry, texture, flow, noise, mask, atlasView)
       material.userData.startEvent = entry.startEvent
       bindEffectCues(material, entry)
       geometry = new THREE.PlaneGeometry()

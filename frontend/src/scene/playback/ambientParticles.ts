@@ -11,7 +11,7 @@ import { disposeTexture } from '../materialDispose.js'
 import { pointAttributes, type PointGravity } from './attachmentPointGravity.js'
 import { bindPointClock, pointSlots } from './attachmentPointClock.js'
 import { rateSlots } from './attachmentFlowRate.js'
-import { particleTextureLoader, disposeBuiltGroup, disposeParticleMaterial } from './particleTextures.js'
+import { particleAtlasViews, particleTextureLoader, disposeBuiltGroup, disposeParticleMaterial } from './particleTextures.js'
 import { bindDetachedClock, detachedBirths } from './attachmentBurstClock.js'
 import { placeDetachedBirths, type DetachedBurst } from './attachmentBurstGeometry.js'
 import { matchesMapVariant } from '../variantFilter.js'
@@ -407,6 +407,7 @@ export async function buildAmbientParticles(
     candidates.push({ entry, orientations, window })
   }
   const loadTexture = particleTextureLoader(gltf.scene, parser)
+  const atlasView = particleAtlasViews(gltf.scene)
   // 并发预取所有候选粒子的去重纹理索引，保持首次出现顺序
   for (const { entry } of candidates) {
     loadTexture(entry.texture)
@@ -451,7 +452,7 @@ export async function buildAmbientParticles(
         const material = makeParticleMaterial({
           ...entry, orientation, offset,
           forceCycle: mapForceCycle(entry, options.mapParticles === true),
-        }, texture, particleCycle(entry, instances), nestedPaths, auxiliary)
+        }, texture, particleCycle(entry, instances), nestedPaths, auxiliary, atlasView)
         bindEffectCues(material, entry)
         if (entry.pointGravity) bindPointClock(entry, geometry, material, built.refill)
         if (entry.detachedBurst) bindDetachedClock(entry, material)

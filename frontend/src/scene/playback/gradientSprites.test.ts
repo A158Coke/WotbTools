@@ -67,6 +67,65 @@ it('keeps the three-point ramp on its own sprite and follows an actual bone with
   } finally { disposeObject3D(root) }
 })
 
+const rate = {
+  texture: 0, shape: 'disc', position: [0, 0, 0], frames: [[0, 0, 1, 1, 0, 0, 1, 1]],
+  count: 60, countVariation: 0, life: .5, lifeVariation: 1,
+  radius: 4, innerRadius: 0, angleBase: 0, angleVariation: 2.6, range: 6.1,
+  speed: .8, speedVariation: .4, size: [1, 1], sizeVariation: [1, 1],
+  rotation: 0, rotationVariation: 6.2, spin: -.14, blend: 'alpha', color: [1, 1, 1], alpha: .6,
+  alphaOverLife: [[0, 0], [.3, 1], [1, 0]], sizeOverLife: [[0, .5], [.99, 1.5]], duration: 1000, offset: 0,
+}
+
+it.each(['same node', 'sibling nodes', 'separate scenes'])('isolates a shared rate atlas on %s', async scope => {
+  for (const valid of [false, true]) {
+    const atlas = gradientTexture()
+    if (!valid) atlas.colorSpace = THREE.SRGBColorSpace
+    const parser = { getDependency: async () => atlas } as never
+    const rates = new THREE.Bone(), sprites = scope === 'same node' ? rates : new THREE.Bone()
+    rates.userData.ambientParticles = [rate]
+    sprites.userData.wotbGradientSprites = { schema: 1, layers: [layer(), { ...layer(), axes: 'z' }] }
+    const first = new THREE.Group().add(rates)
+    const second = scope === 'separate scenes' ? new THREE.Group() : first
+    if (sprites !== rates) second.add(sprites)
+    try {
+      const a = await setupParticleEffects(first, parser)
+      const b = first === second ? a : await setupParticleEffects(second, parser)
+      const meshes = (name: string) => [...new Set([a, b])].flatMap(result =>
+        result?.roots.filter(group => group.name === name).flatMap(group => group.children) ?? [])
+      const particles = meshes('AmbientParticles')
+      expect(particles).toHaveLength(1)
+      expect(b?.partial).toBe(!valid)
+      expect(meshes('AmbientSprites')).toHaveLength(valid ? 2 : 0)
+      const view = (particles[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>).material.uniforms.uSprite.value
+      expect(view.colorSpace).toBe(THREE.NoColorSpace)
+      expect(view === atlas).toBe(valid)
+      expect(atlas.colorSpace).toBe(valid ? THREE.NoColorSpace : THREE.SRGBColorSpace)
+    } finally {
+      const released = new Set<object>()
+      disposeObject3D(first, released)
+      if (first !== second) disposeObject3D(second, released)
+    }
+  }
+})
+
+it('shares one raw view per build and releases both textures once with the scene', async () => {
+  const atlas = gradientTexture()
+  atlas.colorSpace = THREE.SRGBColorSpace
+  const root = new THREE.Group()
+  root.userData.ambientParticles = [rate, { ...rate, offset: 1 }]
+  const effects = await setupParticleEffects(root, { getDependency: async () => atlas } as never)
+  const views = effects!.roots.flatMap(group => group.children)
+    .map(mesh => (mesh as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>).material.uniforms.uSprite.value)
+  expect(views).toHaveLength(2)
+  expect(views[0]).not.toBe(atlas)
+  expect(views[1]).toBe(views[0])
+  let sourceDisposed = 0, viewDisposed = 0
+  atlas.addEventListener('dispose', () => sourceDisposed++)
+  views[0].addEventListener('dispose', () => viewDisposed++)
+  disposeObject3D(root)
+  expect([sourceDisposed, viewDisposed]).toEqual([1, 1])
+})
+
 it('keeps unrelated sprites on invalid envelopes and never silently builds a non-gradient fallback', async () => {
   for (const envelope of [null, { schema: 2, layers: [layer()] }, { schema: 1, layers: [] },
     ...[{ prewarm: 0 }, { prewarm: 10000 }, { gradient: { ...layer().gradient, black: [.125, 0, 0, 1] } }]
