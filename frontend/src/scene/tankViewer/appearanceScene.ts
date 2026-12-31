@@ -12,6 +12,7 @@ import { setupAttachmentAnimation, setupCosmeticMotion } from './cosmeticMotion.
 import { setupParticleEffects } from './cosmeticParticles.js'
 import { setupCosmeticFades } from './cosmeticFades.js'
 import { validRestPreview } from './restPreview.js'
+import { validDestroyedIdle } from './destroyedIdle.js'
 import { idlePlan } from './idlePreview.js'
 import { setupCosmeticVisibility } from './cosmeticVisibility.js'
 import { setupAttachmentMaterials } from './attachmentMaterials.js'
@@ -22,7 +23,7 @@ import { prepareGarageScene } from './garageScene.js'
 import type { GarageLightRig } from './garageLighting.js'
 
 type ParticleEffects = NonNullable<Awaited<ReturnType<typeof setupParticleEffects>>>
-type PaintPreview = { scene: number; replay: number; partial?: boolean }
+type PaintPreview = { scene: number; replay: number; partial?: boolean; destroyedBase?: number }
 type Layer = {
   show(active: boolean): void
   update?: (now: number) => void
@@ -70,7 +71,8 @@ function paintPreview(selection: AppearanceSelection) {
   const state = selectAppearancePreviewState(camouflagePreviewStates(preset), !!selection.garage, selection.paintState)
   const stateEntry = state ? preset?.preview.states?.[state] : undefined
   const sceneIndex = preset?.preview.states === undefined ? 0 : stateEntry?.scene
-  return { preset, stateEntry, sceneIndex, file: preset?.preview.file }
+  const destroyedBase = state === 'destroyed-idle' ? preset?.preview.states?.destroyed?.scene : undefined
+  return { preset, stateEntry, sceneIndex, destroyedBase, file: preset?.preview.file }
 }
 
 export function createAppearanceScene(deps: {
@@ -211,12 +213,12 @@ export function createAppearanceScene(deps: {
       get effects() { return active?.effects },
       selectPreview(preview) {
         if (requested?.scene === preview.scene && requested.replay === preview.replay
-            && requested.partial === preview.partial) return selection
+            && requested.partial === preview.partial && requested.destroyedBase === preview.destroyedBase) return selection
         requested = preview
         const skin = Number.isSafeInteger(preview.scene) ? asset.scenes[preview.scene] : undefined
         // Older multi-scene paints have per-node names but no explicit clip list.
         const clips = skin && previewAnimations(asset.animations, skin.userData.wotbPreviewAnimations)
-        if (!skin || !clips) {
+        if (!skin || !clips || !validDestroyedIdle(asset.scenes, preview, clips)) {
           active?.detach()
           active = undefined
           selection = Promise.resolve('unsupported')
@@ -286,7 +288,7 @@ export function createAppearanceScene(deps: {
   }
   function selectPaint(selection: AppearanceSelection, tank: THREE.Object3D, paintChoice: NonNullable<AppearanceSelection['paint']>) {
     const { tankId } = selection
-    const { preset, stateEntry, sceneIndex, file } = paintPreview(selection)
+    const { preset, stateEntry, sceneIndex, destroyedBase, file } = paintPreview(selection)
     return paint.select(JSON.stringify([base, tankId, paintChoice.key, file]), async () => {
       if (!preset) {
         const projected = await paintLoader(tank, tankId, paintChoice.key)
@@ -298,7 +300,7 @@ export function createAppearanceScene(deps: {
       if (!file) return null
       return { layer: legendaryLayer(tank, await load('camouflage', file)) }
     }, file ? {
-      scene: sceneIndex ?? -1,
+      scene: sceneIndex ?? -1, destroyedBase,
       replay: selection.paintReplay ?? 0,
       partial: stateEntry?.partial ?? preset?.preview.partial,
     } : undefined)

@@ -2507,6 +2507,7 @@
     "appearance_state_ammo-bay": "击毁弹药架",
     "appearance_state_ram": "撞毁敌车",
     "appearance_state_destroyed": "自身被击毁",
+    "appearance_state_destroyed-idle": "击毁时保留装配待机动作（演示）",
     "appearance_state_hit": "击中敌车",
     "appearance_state_no-penetration": "未击穿敌车",
     "appearance_state_ricochet": "跳弹",

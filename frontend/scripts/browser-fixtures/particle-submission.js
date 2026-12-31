@@ -79,7 +79,10 @@ export function measureParticleLayers(model, map) {
     }
   }
   function collectMeshLayers(groups, node) {
-    const { ambientSprites, ambientMeshParticles, wotbDetachedMeshes, wotbSparseMeshes } = node.userData
+    const { ambientMeshParticles, wotbDetachedMeshes, wotbSparseMeshes } = node.userData
+    const ambientSprites = node.userData.wotbGradientSprites
+      ? [...(node.userData.ambientSprites ?? []), ...node.userData.wotbGradientSprites.layers]
+      : node.userData.ambientSprites
     if (!ambientSprites && !ambientMeshParticles && !wotbDetachedMeshes && !wotbSparseMeshes) return
     if (wotbSparseMeshes && !node.isBone) throw new Error('稀疏网格粒子缺少骨骼挂点')
     sprites.expected += ambientSprites?.filter(matches).length ?? 0

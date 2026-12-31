@@ -106,7 +106,8 @@ describe('armor appearance picker', () => {
     const indexes: Record<string, unknown> = {
       '/camouflage/index.json': { schema: 1, profile: 'runtime', items: [{
         key: 'skin', kind: [], names: {}, presets: { 1: { preview: {
-          file: 'skin.glb', states: { battle: { scene: 0 }, shoot: { scene: 1 } },
+          file: 'skin.glb', states: { battle: { scene: 0 }, shoot: { scene: 1 },
+            destroyed: { scene: 2 }, 'destroyed-idle': { scene: 3, partial: true } },
         } } },
       }] },
       '/attachments/index.json': { schema: 1, items: [{
@@ -136,11 +137,17 @@ describe('armor appearance picker', () => {
       }
       await choose('paint', 'skin')
       const paint = wrapper.get('[data-testid="armor-paint-preview-state"]')
+      const lastPaint = () => apply.mock.calls.at(-1)?.[0].paintState
+      expect(lastPaint()).toBe('battle')
+      await paint.setValue('destroyed-idle')
+      expect(lastPaint()).toBe('destroyed-idle')
+      await paint.setValue('destroyed')
+      expect(lastPaint()).toBe('destroyed')
       await paint.setValue('shoot')
       await choose('attachment', 'prop')
       const attachment = wrapper.get('[data-testid="armor-attachment-preview-state"]')
       await attachment.setValue('destroyed')
-      expect(paint.findAll('option').map(option => option.attributes('value'))).toEqual(['battle', 'shoot'])
+      expect(paint.findAll('option').map(option => option.attributes('value'))).toEqual(['battle', 'destroyed', 'destroyed-idle', 'shoot'])
       expect(attachment.findAll('option').map(option => option.attributes('value'))).toEqual(['battle', 'destroyed'])
       const replay = wrapper.findAll('button').find(button => button.text() === 'Replay camouflage')
       expect(replay).toBeDefined()

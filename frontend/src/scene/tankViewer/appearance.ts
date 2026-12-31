@@ -13,7 +13,7 @@ export type CamoChoice = CosmeticChoice & {
   } }>
 }
 export const ATTACHMENT_STATES = [
-  'garage', 'battle', 'battle-rest', 'idle', 'alarm-clock', 'kill', 'ammo-bay', 'ram', 'destroyed',
+  'garage', 'battle', 'battle-rest', 'idle', 'alarm-clock', 'kill', 'ammo-bay', 'ram', 'destroyed', 'destroyed-idle',
   'hit', 'no-penetration', 'ricochet', 'damaged', 'shoot', 'reload',
   'left-track', 'right-track', 'consumable',
   'no-league', 'bronze', 'silver', 'gold', 'platinum', 'diamond',
@@ -33,7 +33,7 @@ export type AttachmentPart = {
 export function attachmentPreviewStates(parts: AttachmentPart[]): AttachmentState[] {
   const stateful = parts.filter(part => part.states)
   return stateful.length
-    ? ATTACHMENT_STATES.filter(state => stateful.every(part => !!part.states?.[state]))
+    ? ATTACHMENT_STATES.filter(state => state !== 'destroyed-idle' && stateful.every(part => !!part.states?.[state]))
     : []
 }
 // A stateful legendary preset exports every state as a scene of one shared GLB
@@ -42,12 +42,14 @@ export function camouflagePreviewStates(
   preset: NonNullable<CamoChoice['presets']>[string] | undefined,
 ): AttachmentState[] {
   const states = preset?.preview.states
-  return states ? ATTACHMENT_STATES.filter(state => state !== 'battle-rest' && !!states[state]) : []
+  return states ? ATTACHMENT_STATES.filter(state => state !== 'battle-rest' && !!states[state]
+    && (state !== 'destroyed-idle' || (states.destroyed && states[state]?.partial === true
+      && states.destroyed.scene !== states[state]?.scene))) : []
 }
 export function selectAppearancePreviewState(states: AttachmentState[], hasGarage: boolean, chosen?: AttachmentState) {
   const preferred = hasGarage ? 'garage' : 'battle'
   if (chosen && states.includes(chosen)) return chosen
-  return states.includes(preferred) ? preferred : states.find(state => state !== 'battle-rest')
+  return states.includes(preferred) ? preferred : states.find(state => state !== 'battle-rest' && state !== 'destroyed-idle')
 }
 export type AttachmentChoice = CosmeticChoice & {
   placements: Record<string, { error?: string; partial?: boolean; parts: AttachmentPart[] }>

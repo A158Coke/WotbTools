@@ -319,6 +319,12 @@ export function ambientSpriteVertex(sizeCapacity: number) {
 export function ambientSpriteFragment(blend: ParticleBlend, noiseScale?: AlphaSegments) {
   return `
       uniform sampler2D uSprite;
+      #if SPRITE_GRADIENT
+        uniform vec4 uGradientBlack;
+        uniform vec4 uGradientMiddle;
+        uniform vec4 uGradientWhite;
+        uniform float uGradientMidpoint;
+      #endif
       uniform vec3 uColor;
       #if COLOR_KEYS > 0
         varying vec3 vColor;
@@ -404,6 +410,16 @@ export function ambientSpriteFragment(blend: ParticleBlend, noiseScale?: AlphaSe
         #include <logdepthbuf_fragment>
         vec4 sprite = sampleFrame(vAtlasUv, vCrop, vFrameRect);
         if (vFrameBlend > 0.0) sprite = mix(sprite, sampleFrame(vNextUv, vNextCrop, vNextFrameRect), vFrameBlend);
+        #if SPRITE_GRADIENT
+          // particle-materials-fp.sl: use the filtered red channel and the
+          // original threshold. Only the divisors use the clamped midpoint.
+          float delta = sprite.r - uGradientMidpoint;
+          float middle = clamp(uGradientMidpoint, 0.001, 0.999);
+          vec4 ramp = delta >= 0.0
+            ? mix(uGradientMiddle, uGradientWhite, delta / (1.0 - middle))
+            : mix(uGradientBlack, uGradientMiddle, sprite.r / middle);
+          sprite = vec4(ramp.rgb, sprite.a * ramp.a);
+        #endif
         #if COLOR_KEYS > 0
           gl_FragColor = vec4(sprite.rgb * vColor, sprite.a * vOpacity);
         #else

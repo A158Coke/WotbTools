@@ -5,7 +5,7 @@ import { buildJointBursts } from '../playback/jointBursts.js'
 import { buildAmbientParticles } from '../playback/ambientParticles.js'
 import { applyMapEffects } from '../playback/mapEffectClock.js'
 import { nestedRateCounts } from '../playback/ambientParticleSchema.js'
-import { buildAmbientSprites } from '../playback/ambientSprites.js'
+import { buildAmbientSprites, gradientSprites } from '../playback/ambientSprites.js'
 import { sparseJoint } from './sparseMesh.js'
 import { buildAttachmentMeshParticles } from './attachmentMeshParticles.js'
 import { buildAttachmentParticleStripes } from './attachmentParticleStripes.js'
@@ -43,17 +43,18 @@ export async function setupParticleEffects(
     const data = node.userData
     if (data.wotbJointBursts !== undefined || data.wotbSparseMeshes !== undefined || data.wotbDetachedMeshes !== undefined || data.wotbDetachedRates !== undefined
         || data.wotbSpeedRates !== undefined || data.wotbPathStripes !== undefined || data.wotbNestedRates !== undefined || data.ambientParticles !== undefined
-        || data.ambientSprites !== undefined || data.ambientMeshParticles !== undefined || data.attachmentStripes !== undefined) targets.push(node)
+        || data.wotbGradientSprites !== undefined || data.ambientSprites !== undefined || data.ambientMeshParticles !== undefined || data.attachmentStripes !== undefined) targets.push(node)
   })
   const layers = await Promise.all(targets.map(async target => {
     const sparse = target.userData.wotbSparseMeshes
+    const gradients = gradientSprites(target.userData.wotbGradientSprites)
     const allowSparse = !mapParticles && sparseJoint(model, target, parser)
     const joint = target.userData.wotbJointBursts
     const [particles, sprites, meshes, ribbons, bursts] = await Promise.all([
       buildAmbientParticles({ scene: target, parser }, null, {
         mapParticles, allowDetached: target === model, speedHistory: target === model && speedKmh !== undefined ? [[0, speedKmh]] : undefined,
       }),
-      buildAmbientSprites({ scene: target, parser }),
+      buildAmbientSprites({ scene: target, parser }, null, { gradients: gradients ?? [] }),
       buildAttachmentMeshParticles({ scene: target, parser }, undefined, { allowSparse, allowDetached: target === model && !mapParticles }),
       buildAttachmentParticleStripes({ scene: target, parser }),
       buildJointBursts(target, parser, !mapParticles && !!joint && sparseJoint(model, target, parser, joint)),
@@ -80,7 +81,7 @@ export async function setupParticleEffects(
       || sprites.materials.some(material => material.userData.curveBudgetDropped?.length > 0)
       || expectedRows(ambientParticles) + expectedRows(wotbNestedRates?.layers) + expectedRows(speed?.layers)
         + expectedRows(detached?.layers) !== (particles.builtEntries ?? 0)
-      || expectedRows(ambientSprites) !== sprites.materials.length
+      || gradients === null || expectedRows(ambientSprites) + gradients.length !== sprites.materials.length
       || expectedRows(ambientMeshParticles) + expectedRows(detachedMeshes?.layers)
         + expectedRows(sparse?.layers) !== (meshes.builtEntries ?? 0)
     return { built, stripes: ribbons.stripes, partial }

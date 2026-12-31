@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { verifyPaintBindings } from './verify-paint-bindings.mjs'
 import { verifyRestPreview } from './verify-rest-preview.mjs'
 import { verifyIdleChoice } from './verify-idle-choice.mjs'
 import { verifyPreviewDelays } from './verify-preview-delays.mjs'
@@ -357,10 +358,11 @@ async function inspectPresets(files, pack, report) {
         const extras = json.scenes[row.scene].extras ?? {}
         const support = extras.wotbPreviewSupport
         verifyPresetSupport({ preset, row, extras, support, key, tank, state })
+        const destroyedIdle = verifyPaintBindings(doc, json.scenes[row.scene], state, states)
         if (seen.has(row.scene)) continue
         seen.add(row.scene)
         recordSupport(report, support, preset, state, file, row.scene)
-        samples.push({ file, scene: row.scene, state, preset, motionPoses: motionPoseSamples(doc, json.scenes[row.scene]) })
+        samples.push({ file, scene: row.scene, state, preset, destroyedIdle, motionPoses: motionPoseSamples(doc, json.scenes[row.scene]) })
       }
     }
   }
