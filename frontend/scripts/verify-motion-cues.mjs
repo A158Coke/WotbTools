@@ -35,7 +35,7 @@ function validateKeys(time, values, width, clock) {
   }
 }
 
-function channelAt(doc, clip, channel) {
+export function channelAt(doc, clip, channel) {
   const { target } = channel
   const sampler = clip.samplers[channel.sampler]
   assert((sampler.interpolation ?? 'LINEAR') === 'LINEAR')

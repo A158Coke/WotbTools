@@ -95,8 +95,10 @@ diffuseColor.a *= pow(wotbAngle, wotbAngleBlend.w);
   }
 }
 
-export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.AnimationClip[], getTurretDeg?: () => number): RestartableMotion | null {
-  const { wotbAttachmentRelayPeriod: period, wotbAttachmentMotion: previewMotion } = model.userData
+export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.AnimationClip[], getTurretDeg?: () => number,
+  schedule?: Record<string, MotionCue[]>): RestartableMotion | null {
+  const period = model.userData.wotbAttachmentRelayPeriod
+  const previewMotion = schedule ?? model.userData.wotbAttachmentMotion
   const relay = validRelayPeriod(period, previewMotion) ? period : null
   // A live viewer angle does not certify the original battle's history.
   const controlled = model.userData.wotbTurretMotion !== undefined

@@ -65,6 +65,8 @@ async function probe(origin, samples, render) {
       effectCues: results.flatMap(row => row.effectCues ?? []),
       rateBirths: results.flatMap(row => row.rateBirths ?? []),
       speedPreviews: results.flatMap(row => row.speedPreview ?? []),
+      idlePreviews: results.flatMap(row => row.idlePreview ?? []),
+      restPreviews: results.flatMap(row => row.restPreview ?? []),
       meshBirths: results.flatMap(row => row.meshBirths ?? []),
       spriteBirths: results.flatMap(row => row.spriteBirths ?? []),
       fades: results.flatMap(row => row.fades ?? []),

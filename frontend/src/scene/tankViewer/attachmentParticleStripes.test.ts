@@ -35,6 +35,102 @@ function stripe() {
   }
 }
 
+function socketWind(direction: number[], world: boolean) {
+  const base = stripe()
+  // One birth on tick 1, a single impulse on tick 2, then inertial drift.
+  // No turbulence or frequency gain. A non-unit bias must not affect it.
+  const wind = { ...base.parent.forces[1], direction, world, window: [0, 2 / 60],
+    bias: 4, turbulence: flat(0), turbulenceFrequency: 0, velocityTurbulence: false }
+  return {
+    ...base, basis: 1, opacity: flat(1), opacityDuration: 3, prewarm: 0, step: .00001, width: .001,
+    parent: { ...base.parent, cone: 0, radius: 0, speed: 0, rate: 60, rateVariation: 0,
+      end: 1 / 60, life: 3, lifeVariation: 0, forces: [wind] },
+  }
+}
+
+function headCenter(mesh: THREE.Mesh) {
+  const position = mesh.geometry.getAttribute('position')
+  expect(mesh.geometry.drawRange.count).toBeGreaterThan(0)
+  return new THREE.Vector3().fromBufferAttribute(position, 0)
+    .lerp(new THREE.Vector3().fromBufferAttribute(position, 1), .5)
+}
+
+describe('socket stripe wind', () => {
+  it('keeps world wind on the DAVA axes while local wind follows the mount and joint', async () => {
+    const anchor = new THREE.Group(), model = new THREE.Group(), joint = new THREE.Group()
+    anchor.add(model)
+    model.add(joint)
+    model.rotation.x = -Math.PI / 2
+    joint.scale.setScalar(.01)
+    joint.userData.wotbPathStripes = { schema: 1, layers: [
+      socketWind([2, -3, 5], true), socketWind([2, -3, 5], false), socketWind([0, 0, 0], true),
+    ] }
+    const effect = (await setupParticleEffects(model, stripeParser()))!
+    const [world, local, calm] = effect.roots[0].children as THREE.Mesh[]
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.z = 6
+    try {
+      for (const [yaw, roll, expected] of [
+        [0, 0, [2, 5, 3]], [Math.PI / 2, 0, [3, 5, -2]], [Math.PI / 2, Math.PI / 2, [-2, 5, -3]],
+      ] as const) {
+        anchor.rotation.y = yaw
+        joint.rotation.z = roll
+        effect.restart()
+        effect.update(0)
+        effect.update(3 / 60)
+        effect.prepare(camera)
+        // 100 * dt² changes speed, the next dt advances position.
+        expect(headCenter(world).multiplyScalar(2160).toArray()).toEqual(
+          [2, 5, 3].map(n => expect.closeTo(n, 5)))
+        expect(headCenter(local).multiplyScalar(2160).toArray()).toEqual(
+          expected.map(n => expect.closeTo(n, 5)))
+        expect(calm.geometry.drawRange.count).toBe(0)
+      }
+    } finally {
+      disposeObject3D(anchor)
+    }
+  })
+
+  it('uses the joint pose at the impulse step on direct seeks and checkpoint replay', async () => {
+    const anchor = new THREE.Group(), model = new THREE.Group(), joint = new THREE.Group()
+    anchor.add(model)
+    model.add(joint)
+    anchor.rotation.y = Math.PI / 2
+    model.rotation.x = -Math.PI / 2
+    joint.userData.wotbPathStripes = { schema: 1, layers: [socketWind([1, 0, 0], true)] }
+    const effect = (await setupParticleEffects(model, stripeParser()))!
+    const mesh = effect.roots[0].children[0] as THREE.Mesh
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.z = 6
+    const pose = (time: number) => { joint.rotation.x = time === 2 / 60 ? Math.PI / 2 : 0 }
+    function sample(time: number) {
+      effect.update(time, pose)
+      effect.prepare(camera)
+      return headCenter(mesh).toArray()
+    }
+    try {
+      effect.update(0, pose)
+      const at = 75 / 60
+      // At tick 2 the +X impulse becomes local +Z. From tick 3 the
+      // inherited joint rotation carries that speed into scene +Y.
+      const expected = sample(at)
+      const center = [0, 73 / 2160, 0].map(n => expect.closeTo(n, 7))
+      expect(expected).toEqual(center)
+      // The projected edges round to different Float32 coordinates.
+      camera.rotation.z = Math.PI / 2
+      expect(sample(at)).toEqual(center)
+      camera.rotation.z = 0
+      expect(sample(at)).toEqual(expected)
+      sample(2)
+      expect(sample(at)).toEqual(expected)
+      expect(sample(3 / 60)).toEqual([0, 1 / 2160, 0].map(n => expect.closeTo(n, 8)))
+      expect(sample(at)).toEqual(expected)
+    } finally {
+      disposeObject3D(anchor)
+    }
+  })
+})
+
 describe('attachment particle stripes', () => {
   it('reconstructs a socket cone through prewarm, a force window and a pose change', async () => {
     const model = new THREE.Group(), joint = new THREE.Group()

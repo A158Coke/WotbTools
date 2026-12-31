@@ -1,5 +1,7 @@
 import * as THREE from 'three'
 import { modelJoints } from './preview-joints.js'
+import { verifyRestPose } from './attachment-rest.js'
+import { verifyIdlePreview } from './attachment-idle.js'
 import { verifySpeedPreview } from './attachment-speed.js'
 import { verifySocketWinds, verifyParticleBranches } from './attachment-particle-branches.js'
 import { verifyEffectCues, verifyRateBirths, verifyTimedBirths } from './particle-birth-audit.js'
@@ -22,13 +24,13 @@ function instance(sample) {
     getScene: () => scene, getTank: () => tank, getTankId: () => 1,
     paintAllowed: () => !observation.hidden, garageAllowed: () => !!sample.garage, disposeDetachedModel: disposeObject3D,
   })
-  const select = attachmentSpeedKmh => sample.garage ? host.select({
+  const select = (attachmentSpeedKmh, attachmentIdleChoice) => sample.garage ? host.select({
     tankId: 1, garage: sample.garage, attachment: null, paint: null,
   }) : sample.preset ? host.select({
     tankId: 1, garage: null, attachment: null, paintState: sample.state,
     paint: { key: 'probe', names: {}, kind: [], presets: { 1: { preview: sample.preset } } },
   }) : host.select({
-    tankId: 1, garage: null, paint: null, attachmentState: sample.state, attachmentSpeedKmh,
+    tankId: 1, garage: null, paint: null, attachmentState: sample.state, attachmentSpeedKmh, attachmentIdleChoice,
     attachmentVariant: sample.part.variantScenes?.indexOf(sample.scene) ?? sample.part.variants?.indexOf(sample.file),
     attachment: { key: 'probe', names: {}, placements: { 1: { parts: sample.assembly ?? [{ ...sample.part, hangarOnly: false }] } } },
   })
@@ -423,6 +425,7 @@ async function renderPart(renderer, sample) {
     const firstFrame = { rates: { ...rates }, sprites: { ...sprites }, meshes: { ...meshes } }
     const draws = renderer.info.render.calls
     const garage = sample.garage ? verifyGarage(renderer, view, camera, model, sample) : undefined
+    const restPreview = verifyRestPose(renderer, view, model, sample, camera, label, status)
     const motionPoses = await verifyMotionPoses(view, model, sample, label)
     const branches = verifyParticleBranches(renderer, view, camera, label, model)
     const socketBursts = verifySocketWinds(renderer, view, camera, label, socketWinds)
@@ -445,8 +448,9 @@ async function renderPart(renderer, sample) {
       history = await compareHistory(renderer, sample, view, camera, label)
     }
     const speedPreview = await verifySpeedPreview(sample, model, view, renderer, camera, label)
+    const idlePreview = await verifyIdlePreview(sample, view, label)
     if (renderer.getContext().getError() !== 0) throw new Error('WebGL 错误 ' + label)
-    return { file, state, scene: sample.scene, speedPreview, partial: status === 'unsupported',
+    return { file, state, scene: sample.scene, speedPreview, idlePreview, restPreview, partial: status === 'unsupported',
       draws, fades, history, nested, paths, sockets, switches, branches, socketBursts, droppedCurves, ...firstFrame, pulseReads, meshBirths, spriteBirths, rateBirths, motionPoses, effectCues, garage }
   } finally {
     host.dispose()

@@ -31,6 +31,7 @@ const chosenAttachmentState = ref<AttachmentState>()
 const attachmentReplay = ref(0)
 const previewSpeeds = [0, 10, 25, 50]
 const attachmentSpeedKmh = ref<number>()
+const attachmentIdleChoice = ref<AppearanceSelection['attachmentIdleChoice']>()
 const garageKey = ref(stock)
 const appearanceRetry = ref(0)
 const result = ref<AppearanceResult>({})
@@ -206,16 +207,31 @@ const attachmentState = computed({
   get: () => selectAppearancePreviewState(attachmentStates.value, garageKey.value !== stock, chosenAttachmentState.value),
   set: state => { chosenAttachmentState.value = state },
 })
-const hasSpeedPreview = computed(() => {
+function supportsAttachmentInput(key: 'speedPreview' | 'idlePreview') {
   const state = attachmentState.value
   const placement = selectedAttachment.value?.placements[props.tankId]
   if (!state || !placement || placement.error) return false
   const inGarage = attachmentInGarage(state, garageKey.value !== stock)
-  return placement.parts.some(part => (!part.hangarOnly || inGarage) && part.states?.[state]?.speedPreview === true)
-})
+  return placement.parts.some(part => (!part.hangarOnly || inGarage) && part.states?.[state]?.[key] === true)
+}
+const hasSpeedPreview = computed(() => supportsAttachmentInput('speedPreview'))
+const hasIdlePreview = computed(() => supportsAttachmentInput('idlePreview'))
+watch([attachmentKey, () => props.tankId, hasIdlePreview], () => {
+  attachmentIdleChoice.value = undefined
+}, { flush: 'sync' })
 watch([attachmentKey, () => props.tankId, hasSpeedPreview], () => {
   attachmentSpeedKmh.value = undefined
 }, { flush: 'sync' })
+
+function changeIdleChoice(event: Event) {
+  if (!props.ready || !hasIdlePreview.value) return
+  const raw = (event.target as HTMLSelectElement).value
+  if (raw !== 'stop' && raw !== 'repeat' && raw !== 'alternate') return
+  const next = raw === 'stop' ? undefined : raw
+  if (next === attachmentIdleChoice.value) return
+  attachmentIdleChoice.value = next
+  attachmentReplay.value++
+}
 
 function changeSpeed(event: Event) {
   if (!props.ready || !hasSpeedPreview.value) return
@@ -243,6 +259,8 @@ watch([paintKey, paintState, paintReplay, attachmentKey, attachmentState, attach
     attachmentReplay: attachmentReplay.value,
     ...(hasSpeedPreview.value && attachmentSpeedKmh.value !== undefined
       ? { attachmentSpeedKmh: attachmentSpeedKmh.value } : {}),
+    ...(hasIdlePreview.value && attachmentIdleChoice.value
+      ? { attachmentIdleChoice: attachmentIdleChoice.value } : {}),
     garage: garages.value.find(item => item.id === garageKey.value) ?? null,
   })
   if (!request) return
@@ -309,6 +327,16 @@ watch([paintKey, paintState, paintReplay, attachmentKey, attachmentState, attach
           <option v-for="speed in previewSpeeds" :key="speed" :value="speed">
             {{ speed }} {{ t('agentTanks.units.KILOMETER_PER_HOUR') }}
           </option>
+        </select>
+      </label>
+    </div>
+    <div v-if="hasIdlePreview" class="armor-appearance-preview">
+      <label>
+        <span>{{ t('armor.appearance_preview_idle_end') }}</span>
+        <select :value="attachmentIdleChoice ?? 'stop'" :disabled="!ready" data-testid="armor-attachment-preview-idle" @change="changeIdleChoice">
+          <option value="stop">{{ t('armor.appearance_preview_idle_unset') }}</option>
+          <option value="repeat">{{ t('armor.appearance_preview_idle_repeat') }}</option>
+          <option value="alternate">{{ t('armor.appearance_preview_idle_alternate') }}</option>
         </select>
       </label>
     </div>

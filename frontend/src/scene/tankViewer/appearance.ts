@@ -13,7 +13,7 @@ export type CamoChoice = CosmeticChoice & {
   } }>
 }
 export const ATTACHMENT_STATES = [
-  'garage', 'battle', 'idle', 'alarm-clock', 'kill', 'ammo-bay', 'ram', 'destroyed',
+  'garage', 'battle', 'battle-rest', 'idle', 'alarm-clock', 'kill', 'ammo-bay', 'ram', 'destroyed',
   'hit', 'no-penetration', 'ricochet', 'damaged', 'shoot', 'reload',
   'left-track', 'right-track', 'consumable',
   'no-league', 'bronze', 'silver', 'gold', 'platinum', 'diamond',
@@ -23,7 +23,7 @@ export type AttachmentPart = {
   file: string
   variants?: string[]
   variantScenes?: number[]
-  states?: Partial<Record<AttachmentState, ({ file: string } | { scene: number }) & { partial?: boolean; speedPreview?: true }>>
+  states?: Partial<Record<AttachmentState, ({ file: string } | { scene: number }) & { partial?: boolean; speedPreview?: true; idlePreview?: true }>>
   hangarOnly?: boolean
   anchor: string | null
   matrix: number[]
@@ -42,12 +42,12 @@ export function camouflagePreviewStates(
   preset: NonNullable<CamoChoice['presets']>[string] | undefined,
 ): AttachmentState[] {
   const states = preset?.preview.states
-  return states ? ATTACHMENT_STATES.filter(state => !!states[state]) : []
+  return states ? ATTACHMENT_STATES.filter(state => state !== 'battle-rest' && !!states[state]) : []
 }
 export function selectAppearancePreviewState(states: AttachmentState[], hasGarage: boolean, chosen?: AttachmentState) {
   const preferred = hasGarage ? 'garage' : 'battle'
   if (chosen && states.includes(chosen)) return chosen
-  return states.includes(preferred) ? preferred : states[0]
+  return states.includes(preferred) ? preferred : states.find(state => state !== 'battle-rest')
 }
 export type AttachmentChoice = CosmeticChoice & {
   placements: Record<string, { error?: string; partial?: boolean; parts: AttachmentPart[] }>
@@ -69,6 +69,8 @@ export type AppearanceSelection = {
   attachmentReplay?: number
   /** Explicit constant speed for this preview only. Missing is not zero. */
   attachmentSpeedKmh?: number
+  /** Explicit choice for the first unresolved idle completion only. */
+  attachmentIdleChoice?: 'repeat' | 'alternate'
   // Omitted for random previews. Null means a recorded choice was required
   // but unavailable, so no replacement roll is allowed.
   attachmentVariant?: number | null
