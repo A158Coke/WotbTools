@@ -76,7 +76,7 @@ function verify(index, { owner, entry, lookup, reason }) {
   return resolve(lookup.node)
 }
 
-// Group repeated failures by source call. Keep all three passes separate.
+// Keep joint probes separate even when a callback fails at the same source node.
 // A failure on a lifecycle callback can have a different owner from its trigger.
 export function auditLookups(output, hosts, read) {
   const scenes = new Map(), rows = new Map()
@@ -92,14 +92,20 @@ export function auditLookups(output, hosts, read) {
       const { owner, entry } = item
       const key = JSON.stringify([file, trigger, owner, entry, checked.node])
       if (!rows.has(key)) rows.set(key, { file, trigger, owner, entry, ...checked, isolated: 0, bound: 0, replays: 0 })
-      rows.get(key)[pass]++
+      const row = rows.get(key)
+      row[pass] = (row[pass] ?? 0) + 1
     }
   }
   for (const { file, owner, entry, result } of output.cases) collect(file, { owner, entry }, result, 'isolated')
   for (const { file, owner, entry, result } of output.bound) collect(file, { owner, entry }, result, 'bound')
   for (const [i, trace] of output.hosts.entries()) {
-    const { file, fixture, trace: source } = hosts[i]
-    collect(file, { owner: source.host.owner, fixture }, trace, 'replays')
+    const { file, fixture, joint, trace: source } = hosts[i]
+    const trigger = { owner: source.host.owner, fixture }
+    if (joint) {
+      trigger.joint = true
+      trigger.additionalOwners = source.host.additionalOwners
+    }
+    collect(file, trigger, trace, joint ? 'jointReplays' : 'replays')
   }
   return [...rows.values()]
 }

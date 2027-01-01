@@ -1,4 +1,7 @@
 import { expect, it } from 'vitest'
+import { compareScenario } from './verify-scenario-batch.mjs'
+import { verifyHostCallbacks } from './verify-host-callbacks.mjs'
+import { createScenarioTrace } from '../src/scene/playback/scenarioTrace.ts'
 import { planHosts, receiverPlan, verifyReceiverActions } from './verify-host-receivers.mjs'
 
 const script = name => ({ type: 'ScenarioEventNode', node: {
@@ -19,7 +22,13 @@ function scene() {
   const owner = { id: 7, name: 'book', components: {
     '0000': { 'comp.typename': 'ScenarioComponent', 'scenario.scriptId': 'x' }, '0001': actions('flame') },
   '#hierarchy': [self] }
-  return { '#hierarchy': [owner], '#sceneComponents': { '0000': { 'ssc.scripts': {
+  const fade = { id: 9, name: 'glow', components: {
+    '0000': { 'comp.typename': 'ActionComponent', 'ac.actionCount': 1,
+      '0000': { 'act.event': 4, 'act.type': 13, 'act.entityName': '*** Self ***', 'act.delay': 0, 'act.delayVariation': 0 } },
+    '0001': { 'comp.typename': 'FadeInComponent', 'fadeIn.startDelay': 0, 'fadeIn.duration': 1, 'fadeIn.initialAlpha': 0 },
+    '0002': { 'comp.typename': 'MotionComponent' },
+  } }
+  return { '#hierarchy': [owner, fade], '#sceneComponents': { '0000': { 'ssc.scripts': {
     x: { nodes: { repairLeft: script('left'), repairRight: script('right') } },
   } } } }
 }
@@ -54,18 +63,54 @@ function receipt() {
     const at = 5, custom = 'left'
     input.events.push({ owner: 7, custom, at }, { owner: 4, custom, at })
     output.events.push(
-      { owner: 7, custom, at, ordinal, entry: 'repairLeft', commands: [] },
+      { owner: 7, custom, at, ordinal, entry: 'repairLeft', commands: [[6, 9, 1]] },
       { owner: 7, at, ordinal, entry: 'ActionComponent/receive/1', commands: [[1, 4, 1]] },
       { owner: 4, custom, at, ordinal, entry: 'ActionComponent/receive/4', commands: [[1, 4, 1]] },
-      { owner: 9, at, ordinal, entry: 'ActionComponent/receive/8', commands: [[13, 9, [0, 1, 0]]] },
+      { owner: 9, at, ordinal, entry: 'ActionComponent/receive/6', commands: [[13, 9, [0, 1, 0]]] },
     )
   }
   return { input, output }
 }
 
-it('counts two same-target starts per occurrence and ignores unrelated lifecycle callbacks', () => {
+function jointAudit(mutate) {
   const { input, output } = receipt()
-  expect(verifyReceiverActions(receiverPlan(scene(), spec).source, input, output)).toBe(4)
+  const raw = scene()
+  const sceneSha256 = 'a'.repeat(64), effectsSha256 = 'b'.repeat(64)
+  input.until = 8
+  input.host = { owner: 7, additionalOwners: [4], signals: spec.signals, vehicle: 1, replaySha256: 'c'.repeat(64), effectsSha256 }
+  Object.assign(output, { schema: 1, status: 'ok', used: 0, until: input.until, host: input.host,
+    sceneSha256, effectsSha256, blocked: [], unused: [], motionClocks: [[9, 1, 1, false]] })
+  mutate?.(output.events)
+  for (const row of output.events) row.draws = []
+  compareScenario(output, sceneSha256, createScenarioTrace, input)
+  const starts = verifyReceiverActions(receiverPlan(raw, spec).source, input, output)
+  return { starts, ...verifyHostCallbacks(raw, input, output) }
+}
+
+it('counts two same-target starts per occurrence and accepts verified lifecycle callbacks', () => {
+  expect(jointAudit()).toEqual({ starts: 4, alarms: 0, commands: 0 })
+})
+
+it.each([
+  ['unknown receipt on a registered owner', 7, '999'],
+  ['unknown receipt on a foreign owner', 70, '900'],
+  ['registered lifecycle on a wrong owner', 7, '6'],
+  ['misused Added on a registered owner', 4, '3'],
+  ['unrequested signal on a registered owner', 4, '5'],
+  ['unregistered delayed receipt', 7, '1/0'],
+])('rejects an injected %s through the joint audit', (_, owner, token) => {
+  expect(() => jointAudit(rows => {
+    rows.splice(3, 0, { owner, at: 5, ordinal: 0, entry: 'ActionComponent/receive/' + token, commands: [[1, 4, 1]] })
+  })).toThrow(/receipt|delivery|lifecycle/i)
+})
+
+it('rejects registered lifecycle receipts at the wrong time or beyond the number of starts', () => {
+  expect(() => jointAudit(rows => { rows.at(-1).at = 6 })).toThrow(/lifecycle cause/)
+  expect(() => jointAudit(rows => rows.push({ ...rows.at(-1), ordinal: 2 }))).toThrow(/lifecycle cause/)
+})
+
+it('rejects a forged particle start in place of a real lifecycle fade', () => {
+  expect(() => jointAudit(rows => { rows[3].commands = [[1, 4, 1]] })).toThrow(/lifecycle/i)
 })
 
 it('checks slot identity, source paths, message order and exact owner even if the final state is unchanged', () => {

@@ -7,12 +7,11 @@ export function component(entity, type) {
   return matches[0]
 }
 
-function customSlots(entity, tokens) {
+function indexActions(entity, tokens) {
   const raw = component(entity, 'ActionComponent')
-  if (!raw) return []
+  if (!raw) return
   const count = raw['ac.actionCount']
   assert(Number.isSafeInteger(count) && count >= 0 && Object.keys(raw).length === count + 2, 'Invalid action count')
-  const slots = []
   for (let i = 0; i < count; i++) {
     const row = raw[String(i).padStart(4, '0')]
     assert(Number.isSafeInteger(row?.['act.event']) && Number.isSafeInteger(row['act.type']), 'Invalid action slot')
@@ -20,10 +19,11 @@ function customSlots(entity, tokens) {
     if (![1, 2, 4, 11].includes(event)) continue
     const arg = event === 2 ? row['act.userEventId'] : event === 11 ? row['act.stateActivated'] : null
     const group = JSON.stringify([entity.id, event, arg])
-    if (!tokens.has(group)) tokens.set(group, 'ActionComponent/receive/' + tokens.size)
-    if (event === 2) slots.push(row)
+    if (!tokens.has(group)) {
+      tokens.set(group, { token: 'ActionComponent/receive/' + tokens.size, entity, event, arg, actions: [] })
+    }
+    tokens.get(group).actions.push(row)
   }
-  return slots
 }
 
 // For the selected signals, collect listeners independently from the SC2.
@@ -41,7 +41,7 @@ function listeners(scene, signals) {
     const binding = component(entity, 'ScenarioComponent')
     const script = binding && scripts.get(binding['scenario.scriptId'])
     if (binding) assert(script?.nodes, 'Missing host script')
-    const slots = customSlots(entity, tokens)
+    indexActions(entity, tokens)
     for (const [signal, owners] of bySignal) {
       const entries = []
       for (const [key, row] of Object.entries(script?.nodes ?? {})) {
@@ -50,12 +50,12 @@ function listeners(scene, signals) {
         assert(name?.['any.type'] === 'String' && typeof name['any.value'] === 'string', 'Invalid Custom event name')
         if (name['any.value'] === signal) entries.push(key)
       }
-      const actions = slots.filter(row => row['act.userEventId'] === signal)
-      const token = tokens.get(JSON.stringify([id, 2, signal]))
-      if (entries.length || actions.length) owners.set(id, { entity, entries, actions, token })
+      const binding = tokens.get(JSON.stringify([id, 2, signal]))
+      if (entries.length || binding) owners.set(id, { entity, entries, actions: binding?.actions ?? [], token: binding?.token })
     }
   }
-  return bySignal
+  const receipts = new Map([...tokens.values()].map(group => [group.token, group]))
+  return { bySignal, receipts }
 }
 
 export function receiverPlan(scene, spec) {
@@ -67,7 +67,7 @@ export function receiverPlan(scene, spec) {
   const group = [owner, ...(additionalOwners ?? [])]
   assert(group.every(Number.isSafeInteger) && new Set(group).size === group.length, 'Invalid receiver identity')
   const source = listeners(scene, signals)
-  for (const [signal, actual] of source) {
+  for (const [signal, actual] of source.bySignal) {
     assert.deepEqual(new Set(actual.keys()), new Set(group), 'Receiver mismatch for ' + signal)
   }
   const full = { owner, ...(additionalOwners ? { additionalOwners } : {}), signals }
@@ -109,13 +109,62 @@ function particleStart({ entity }, row) {
   return [1, targets[0].id, 1]
 }
 
+// Only a source-proved internal fade can be excluded from the external
+// particle counts. A real token on its own does not justify its commands.
+function fadeCommand(entity, row) {
+  const kind = row['act.type']
+  assert((kind === 13 || kind === 14) && row['act.entityName'] === '*** Self ***'
+    && row['act.delay'] === 0 && row['act.delayVariation'] === 0, 'Unsupported lifecycle action')
+  const name = kind === 13 ? 'fadeIn' : 'fadeOut'
+  const source = component(entity, kind === 13 ? 'FadeInComponent' : 'FadeOutComponent')
+  const delay = source?.[name + '.startDelay'], duration = source?.[name + '.duration']
+  const hold = kind === 14 ? source?.['fadeOut.afterFinishDuration'] : 0
+  assert([delay, duration, hold].every(v => Number.isFinite(v) && v >= 0) && duration > 0
+    && (kind !== 13 || source['fadeIn.initialAlpha'] === 0), 'Invalid lifecycle fade')
+  return [kind, entity.id, [delay, duration, hold]]
+}
+
+function externalEvents({ bySignal, receipts }, events) {
+  const external = []
+  // The supported internal fades follow an animation start or a switch
+  // activation at the same instant. Each callback consumes one such edge.
+  const causes = new Map()
+  const key = (time, id, state) => JSON.stringify([time, id, state])
+  for (const row of events) {
+    if (!row.entry.startsWith('ActionComponent/receive')) {
+      for (const [kind, id, value] of row.commands) {
+        if (kind !== 6 && kind !== 8) continue
+        const cause = key(row.at, id, kind === 8 ? value : null)
+        causes.set(cause, (causes.get(cause) ?? 0) + 1)
+      }
+      if (row.custom !== undefined) external.push(row)
+      continue
+    }
+    const binding = receipts.get(row.entry)
+    assert(binding && binding.entity.id === row.owner, 'Unknown or foreign action receipt')
+    const { entity, event, arg, actions } = binding
+    if (event === 2 && bySignal.has(arg)) {
+      external.push(row)
+      continue
+    }
+    // A named internal fade (e.g. after starting a clip) has no host
+    // custom marker. Added cannot be injected into this Custom-only stream.
+    assert(row.custom === undefined && [2, 4, 11].includes(event), 'Unexpected lifecycle receipt')
+    const cause = key(row.at, row.owner, event === 11 ? arg : null)
+    const remaining = causes.get(cause)
+    assert(remaining > 0, 'Missing or consumed lifecycle cause')
+    causes.set(cause, remaining - 1)
+    assert.deepEqual(row.commands, actions.map(action => fadeCommand(entity, action)), 'Wrong lifecycle commands')
+  }
+  return external
+}
+
 export function verifyReceiverActions(source, input, output) {
-  const tokens = new Set([...source.values()].flatMap(group => [...group.values()].map(row => row.token)).filter(Boolean))
-  const external = output.events.filter(e => e.custom !== undefined || tokens.has(e.entry))
+  const external = externalEvents(source, output.events)
   let cursor = 0, starts = 0
   const ordinals = new Map()
   for (const { owner, custom, at } of input.events) {
-    const listener = source.get(custom)?.get(owner)
+    const listener = source.bySignal.get(custom)?.get(owner)
     assert(listener, 'Unregistered host delivery')
     const { entries, actions } = listener
     assert(entries.length <= 1, 'Ambiguous joint Scenario entry')
