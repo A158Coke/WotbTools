@@ -76,12 +76,33 @@ it('restarts both idle skins at the return edge without taking another draw or c
     const action = t >= 2 && t < 7
     const local = action ? t - 2 : (t >= 7 ? t - 7 : t) % 3
     expect(x.root.children.map(n => n.visible)).toEqual([!action, action])
+    const drawn: THREE.Bone[] = []
+    x.model.traverseVisible(node => {
+      if (node instanceof THREE.SkinnedMesh) drawn.push(...node.skeleton.bones)
+    })
+    expect(drawn).toEqual(x.bones[Number(action)])
     for (const bone of x.bones[Number(action)]) expect(bone.position.x).toBeCloseTo(local, 5)
   }
   const times = [0, 1.99, 2, 2.001, 6.999, 7, 7.001, 9, 11.5, 60]
   for (const t of [...times, ...times.slice().reverse()]) read(t)
   expect(other.bones.flat().every(b => b.position.x === 0)).toBe(true)
   animation.dispose()
+})
+
+it('rejects extra visibility tracks on ancestors and every branch mesh', () => {
+  for (const where of ['scene', 'root', 'meshes']) {
+    const x = sample(), branch = x.root.children[1]
+    const targets = where === 'meshes' ? branch.children.filter(node => node instanceof THREE.SkinnedMesh)
+      : [where === 'root' ? x.root : x.model]
+    expect(targets.length).toBeGreaterThan(0)
+    for (const target of targets) target.userData.wotbAttachmentVisibility = [[0, false]]
+    setupCosmeticVisibility(x.model)(3)
+    let count = 0
+    x.model.traverseVisible(node => { if (node instanceof THREE.SkinnedMesh) count++ })
+    expect(branch.visible).toBe(true)
+    expect(count).toBe(0)
+    expect(x.valid(), where).toBe(false)
+  }
 })
 
 it('rejects stale sources, shared actors, competing timelines and invalid repeated registrations', () => {

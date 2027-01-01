@@ -72,6 +72,16 @@ function bound(model: Object3D, clips: AnimationClip[], role: 'idle' | 'branch',
     && validCues(model.userData, actors[0], role, plan) && ownsTracks(model, actors[0], clip, spec.members.length)
 }
 
+function onlyRoleVisibility(model: Object3D) {
+  const roles = new Set(model.children[0].children)
+  let valid = true
+  model.traverse(node => {
+    const data = node.userData
+    if (!roles.has(node) && (data.wotbAttachmentVisibility !== undefined || data.wotbIdleAlarmRole !== undefined)) valid = false
+  })
+  return valid
+}
+
 // The scene already contains every cue. Never draw a new value during playback.
 export function validIdleAlarm(model: Object3D, clips: AnimationClip[], part: AttachmentPart,
   state: AttachmentState | undefined, sceneCount: number): boolean {
@@ -82,6 +92,6 @@ export function validIdleAlarm(model: Object3D, clips: AnimationClip[], part: At
   if (!hasIdleAlarm(part, sceneCount) || plan?.schema !== 1 || !supported(data, part)
     || model.children.length !== 1 || model.children[0].children.length !== 2 || clips.length !== 2
     || !data.wotbAttachmentMotion || Object.keys(data.wotbAttachmentMotion).length !== 2) return false
-  return validDraw(plan) && validRoles(plan) && validTiming(plan)
+  return onlyRoleVisibility(model) && validDraw(plan) && validRoles(plan) && validTiming(plan)
     && bound(model, clips, 'idle', plan) && bound(model, clips, 'branch', plan)
 }

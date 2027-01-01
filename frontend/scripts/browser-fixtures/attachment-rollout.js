@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { checkDestroyedIdle, checkPaintGradients } from './paint-preview.js'
 import { modelJoints } from './preview-joints.js'
 import { verifyRestPose } from './attachment-rest.js'
-import { verifyIdlePreview } from './attachment-idle.js'
+import { checkAlarmSkins, verifyIdlePreview } from './attachment-idle.js'
 import { verifySpeedPreview } from './attachment-speed.js'
 import { verifySocketWinds, verifyParticleBranches } from './attachment-particle-branches.js'
 import { verifyEffectCues, verifyRateBirths, verifyTimedBirths } from './particle-birth-audit.js'
@@ -343,19 +343,22 @@ async function verifyMotionPoses(view, model, sample, label) {
   const other = sample.preset && turretSamples ? instance(sample) : null
   try {
     const masked = other && mountedModel(sample, other.scene, await other.select(), label).model
-    const checks = comparePoses(view, modelJoints(model), poses, label, other, masked)
+    const checks = comparePoses(view, model, poses, label, other, masked)
     return { label, ...checks, samples: poses.length * 2, turretSamples }
   } finally {
     other?.host.dispose()
   }
 }
 
-function comparePoses({ host, observation }, joints, poses, label, other, masked) {
+function comparePoses({ host, observation, scene }, model, poses, label, other, masked) {
+  const joints = modelJoints(model)
+  let alarmSkins = 0
   const alternate = masked && modelJoints(masked)
   let checks = 0, revealChecks = 0
   for (const { at, expected, turretDeg } of [...poses, ...poses.toReversed()]) {
     observation.angle = turretDeg ?? NaN
     host.show(at)
+    alarmSkins += checkAlarmSkins(model, scene, at, label)
     // Hide the second instance across the zero-angle alarms, then check
     // the first visible pose against the uninterrupted instance.
     const revealed = other?.observation.hidden && turretDeg !== 0
@@ -380,7 +383,7 @@ function comparePoses({ host, observation }, joints, poses, label, other, masked
     }
   }
   host.show(0)
-  return { checks, revealChecks }
+  return { checks, revealChecks, ...(alarmSkins ? { alarmSkins } : {}) }
 }
 
 function mountedModel(sample, scene, result, label) {

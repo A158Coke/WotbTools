@@ -3,8 +3,8 @@ import { crc32 } from 'node:zlib'
 import * as THREE from 'three'
 import { expect, it } from 'vitest'
 import { verifyIdleChoice } from './verify-idle-choice.mjs'
-import { verifyAlarmGraph, verifyIdleAlarm } from './verify-idle-alarm.mjs'
-import { verifyIdlePreview } from './browser-fixtures/attachment-idle.js'
+import { verifyAlarmGraph, verifyAlarmVisibility, verifyIdleAlarm } from './verify-idle-alarm.mjs'
+import { checkAlarmSkins, verifyIdlePreview } from './browser-fixtures/attachment-idle.js'
 
 function graph() {
   const nodes = {}
@@ -102,6 +102,50 @@ it('does not accept a missing proof on a later shared registration', () => {
   const plain = { state: 'idle', part: {} }
   expect(verifyIdleAlarm(doc, scene, [plain])).toEqual([])
   expect(() => verifyIdleAlarm(doc, scene, [plain, { state: 'idle-alternate', part: {} }])).toThrow()
+})
+
+it('only permits the proven role roots to drive timed visibility', () => {
+  const scene = { nodes: [0], extras: {} }
+  const track = { wotbAttachmentVisibility: [[0, true]] }
+  const json = { nodes: [{ children: [1, 2], extras: {} }, { extras: track },
+    { children: [3], extras: track }, { children: [4, 5], extras: {} }, { extras: {} }, { extras: {} }] }
+  const verify = () => verifyAlarmVisibility(json, scene, [1, 2])
+  verify()
+  for (const target of [scene, json.nodes[0], ...json.nodes.slice(3)]) {
+    target.extras.wotbAttachmentVisibility = [[0, false]]
+    expect(verify).toThrow()
+    delete target.extras.wotbAttachmentVisibility
+  }
+  verify()
+})
+
+it('checks every mounted skin before, during and after the alarm in both directions', () => {
+  const scene = new THREE.Scene(), model = new THREE.Group(), root = new THREE.Group()
+  scene.add(model.add(root))
+  model.userData.wotbIdleAlarm = { draw: { at: 2 }, returnAt: 5, idle: { members: [1, 2] }, branch: { members: [3, 4] } }
+  for (const role of ['idle', 'branch']) {
+    const actor = new THREE.Group()
+    actor.userData.wotbIdleAlarmRole = role
+    root.add(actor)
+    for (let i = 0; i < 2; i++) {
+      const mesh = new THREE.SkinnedMesh()
+      mesh.bind(new THREE.Skeleton([new THREE.Bone()]))
+      actor.add(mesh)
+    }
+  }
+  for (const at of [0, 1.99, 2, 3, 4.99, 5, 6, 5, 4.99, 3, 2, 1.99, 0]) {
+    const active = Number(at >= 2 && at < 5)
+    root.children.forEach((child, i) => { child.visible = i === active })
+    const verify = () => checkAlarmSkins(model, scene, at, 'test')
+    expect(verify()).toBe(2)
+    const mesh = root.children[active].children[1]
+    mesh.visible = false
+    expect(verify).toThrow(/hidden mesh/)
+    mesh.visible = true
+    root.visible = false
+    expect(verify).toThrow(/hidden role/)
+    root.visible = true
+  }
 })
 
 function scripts() {

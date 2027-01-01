@@ -128,6 +128,17 @@ function verifySkins(json, id, actor, clip, desc, support, read, owned) {
   return joints
 }
 
+// Only the two role roots may drive visibility. A hidden ancestor or a
+// per-mesh override can suppress a correctly animated role completely.
+export function verifyAlarmVisibility(json, scene, marked) {
+  const root = json.nodes[one(scene.nodes, 'idle preview root')]
+  assert(marked.length === 2 && root.children.length === 2 && root.children.every(k => marked.includes(k)))
+  assert(scene.extras?.wotbAttachmentVisibility === undefined && scene.extras?.wotbIdleAlarmRole === undefined,
+    'Unexpected timed scene visibility')
+  const driven = [...sceneNodes(json, scene)].filter(i => json.nodes[i].extras?.wotbAttachmentVisibility !== undefined)
+  assert.deepEqual(new Set(driven), new Set(marked), 'Unexpected timed visibility track')
+}
+
 export function verifyIdleAlarm(doc, scene, registrations, read) {
   const { json } = doc, ex = scene.extras ?? {}, plan = ex.wotbIdleAlarm, support = ex.wotbPreviewSupport
   const marked = [...sceneNodes(json, scene)].filter(i => json.nodes[i].extras?.wotbIdleAlarmRole !== undefined)
@@ -149,8 +160,7 @@ export function verifyIdleAlarm(doc, scene, registrations, read) {
       && part.states[state].scene === json.scenes.indexOf(scene), 'Invalid timed idle registration')
   }
   const actors = verifyAlarmGraph(sourceScene(support, read), plan)
-  const root = json.nodes[one(scene.nodes, 'idle preview root')]
-  assert(marked.length === 2 && root.children.length === 2 && root.children.every(k => marked.includes(k)))
+  verifyAlarmVisibility(json, scene, marked)
   const clips = ex.wotbPreviewAnimations.map(i => json.animations[i])
   assert(clips.length === 2 && new Set(clips.map(c => c.name)).size === 2)
   assert.equal(Object.keys(ex.wotbAttachmentMotion).length, 2)
