@@ -8,7 +8,7 @@ import { nestedRateCounts } from '../playback/ambientParticleSchema.js'
 import { buildAmbientSprites, gradientSprites } from '../playback/ambientSprites.js'
 import { sparseJoint } from './sparseMesh.js'
 import { buildAttachmentMeshParticles } from './attachmentMeshParticles.js'
-import { buildAttachmentParticleStripes } from './attachmentParticleStripes.js'
+import { advanceStripes, buildAttachmentParticleStripes } from './attachmentParticleStripes.js'
 
 function particleMotion(materials: THREE.ShaderMaterial[], cycle: number | null) {
   let begin: number | undefined
@@ -101,7 +101,7 @@ export async function setupParticleEffects(
     requiresFogProfile: !!fog,
     update(now: number, samplePose?: (elapsed: number) => void) {
       const loopStart = motion.update(now)
-      for (const stripe of stripes) stripe.advance(samplePose, loopStart)
+      advanceStripes(stripes, samplePose, loopStart)
     },
     prepare(camera: THREE.Camera, profile?: GarageParticleFog) {
       fog?.apply(profile)
