@@ -219,6 +219,58 @@ function listener(world, id, signals, extra) {
   return { custom, alarms, dispatch, extra }
 }
 
+// In a mixed delivery the pure action receivers can only add the
+// particle starts already checked against their own source slots. The
+// remaining commands must come from actual script or motion entries.
+function verifyMixedHistory(world, input, output) {
+  const clocks = new Map((output.motionClocks ?? []).map(([id, duration, rate]) => [id, { duration, rate }]))
+  const stops = new Map()
+  for (const row of output.events) {
+    const actor = world.entities.get(row.owner)
+    assert(actor, 'Missing callback owner')
+    if (row.entry.startsWith('ActionComponent/receive/')) continue
+    const binding = component(actor, 'ScenarioComponent')
+    const script = binding && world.scripts.get(binding['scenario.scriptId'])
+    const entry = script?.nodes?.[row.entry]
+    if (row.custom !== undefined) {
+      assert(row.owner === input.host.owner && entry?.type === 'ScenarioEventNode'
+        && entry.node['ScenarioEventNode.eventName'] === 'Custom'
+        && entry.node.defaults?.['Event Name']?.['any.value'] === row.custom, 'Unbound Custom script')
+    } else {
+      assert(stops.get(row.owner) === row.at, 'Unexpected motion callback time')
+      stops.delete(row.owner)
+      if (row.entry.startsWith('ActionComponent/')) {
+        const slot = row.entry.slice('ActionComponent/'.length)
+        const action = component(actor, 'ActionComponent')?.[slot]
+        assert(/^\d{4,}$/.test(slot) && [3, 8].includes(action?.['act.event'])
+          && [8, 9].includes(action['act.type']) && action['act.delay'] === 0
+          && action['act.delayVariation'] === 0, 'Unbound motion end action')
+        const target = unique([...world.entities.values()].filter(n => n.name === action['act.entityName']), 'end target')
+        assert.deepEqual(row.commands, [[8, target.id, action['act.switchIndex']]], 'Wrong motion end action')
+      } else {
+        assert(entry?.type === 'ScenarioEventNode' && ['Motion Fragment Stop', 'Motion Sequence Stop']
+          .includes(entry.node['ScenarioEventNode.eventName']), 'Unbound motion callback')
+      }
+    }
+    assert(!row.draws?.length && !row.ignored?.length, 'Unverified mixed callback input')
+    for (const [kind, id, value] of row.commands) {
+      if (kind === 8) {
+        const sw = world.switches.get(world.entities.get(id))
+        assert(sw && Number.isSafeInteger(value) && value >= -1 && value < sw.names.length, 'Invalid script switch')
+        continue
+      }
+      assert((kind === 6 || kind === 7) && component(world.entities.get(id), 'MotionComponent'),
+        'Unverified script command in action delivery')
+      stops.delete(id)
+      if (kind === 6 && value === 1) {
+        const clock = clocks.get(id)
+        assert(clock && clock.duration > 0 && clock.rate > 0, 'Missing callback clock')
+        stops.set(id, row.at + clock.duration / clock.rate)
+      }
+    }
+  }
+}
+
 export function verifyHostCallbacks(scene, input, output) {
   const { events, until, host: { owner, additionalOwners, signals } } = input
   const ids = [owner, ...additionalOwners]
@@ -231,7 +283,10 @@ export function verifyHostCallbacks(scene, input, output) {
   const count = { alarms: 0, commands: 0 }
   // ActionComponent delivery has a separate source-slot check.
   const extra = additionalOwners.map(id => listener(world, id, signals, true))
-  if (extra.every(l => !l)) return count
+  if (extra.every(l => !l)) {
+    verifyMixedHistory(world, input, output)
+    return count
+  }
   const listeners = [listener(world, owner, signals, false), ...extra]
   assert(listeners.every(Boolean), 'Mixed host callbacks')
   const pending = events.map(({ owner, at, custom }, i) => {

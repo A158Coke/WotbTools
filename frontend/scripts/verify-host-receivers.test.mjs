@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { compareScenario } from './verify-scenario-batch.mjs'
+import { compareScenario, verifyJointProjection } from './verify-scenario-batch.mjs'
 import { verifyHostCallbacks } from './verify-host-callbacks.mjs'
 import { createScenarioTrace } from '../src/scene/playback/scenarioTrace.ts'
 import { planHosts, receiverPlan, verifyReceiverActions } from './verify-host-receivers.mjs'
@@ -104,6 +104,27 @@ it.each([
   })).toThrow(/receipt|delivery|lifecycle/i)
 })
 
+it.each([
+  ['extra command on a real Custom entry', rows => rows[0].commands.push([1, 4, 1])],
+  ['extra callback on the primary', rows => rows.splice(3, 0, {
+    owner: 7, at: 5, ordinal: 0, entry: 'nonexistentScenarioEntry', commands: [[1, 4, 1]],
+  })],
+  ['unregistered foreign callback', rows => rows.push({
+    owner: 999, at: 6, ordinal: 0, entry: 'nonexistent-alarm', commands: [[1, 4, 1]],
+  })],
+  ['invented callback without commands', rows => rows.push({
+    owner: 7, at: 6, ordinal: 0, entry: 'invented', commands: [],
+  })],
+  ['unmarked Custom entry', rows => rows.push({
+    owner: 7, at: 6, ordinal: 2, entry: 'repairLeft', commands: [],
+  })],
+  ['invented end action', rows => rows.push({
+    owner: 9, at: 6, ordinal: 0, entry: 'ActionComponent/0001', commands: [[8, 7, 0]],
+  })],
+])('rejects %s in a mixed Scenario and action delivery', (_, inject) => {
+  expect(() => jointAudit(inject)).toThrow()
+})
+
 it('rejects registered lifecycle receipts at the wrong time or beyond the number of starts', () => {
   expect(() => jointAudit(rows => { rows.at(-1).at = 6 })).toThrow(/lifecycle cause/)
   expect(() => jointAudit(rows => rows.push({ ...rows.at(-1), ordinal: 2 }))).toThrow(/lifecycle cause/)
@@ -111,6 +132,22 @@ it('rejects registered lifecycle receipts at the wrong time or beyond the number
 
 it('rejects a forged particle start in place of a real lifecycle fade', () => {
   expect(() => jointAudit(rows => { rows[3].commands = [[1, 4, 1]] })).toThrow(/lifecycle/i)
+})
+
+it('compares the full mixed history with each independent delivery', () => {
+  const { input, output } = receipt()
+  input.host = spec
+  const isolated = new Map([7, 4].map(id => [id, {
+    status: 'ok', events: structuredClone(output.events.filter(row => id === 7 ? row.owner !== 4 : row.owner === 4)),
+  }]))
+  verifyJointProjection(input, output, isolated)
+  const baseline = structuredClone(output)
+  output.events[0].commands.push([6, 9, 1])
+  expect(() => verifyJointProjection(input, output, isolated)).toThrow()
+  baseline.events.splice(3, 1)
+  expect(() => verifyJointProjection(input, baseline, isolated)).toThrow()
+  isolated.delete(4)
+  expect(() => verifyJointProjection(input, receipt().output, isolated)).toThrow()
 })
 
 it('checks slot identity, source paths, message order and exact owner even if the final state is unchanged', () => {

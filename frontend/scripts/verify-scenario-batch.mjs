@@ -260,6 +260,24 @@ function tally(rows) {
   }
 }
 
+// A pure, immediate particle receiver cannot change the primary
+// script's motion history. Require both projections to match the
+// independently compiled streams, including callbacks and empty writes.
+export function verifyJointProjection(input, output, isolated) {
+  const { owner, additionalOwners } = input.host
+  for (const id of [owner, ...additionalOwners]) {
+    const reference = isolated.get(id)
+    assert(reference?.status === 'ok', 'Missing isolated action comparison')
+    const events = output.events.filter(row => id === owner
+      ? !additionalOwners.includes(row.owner) : row.owner === id)
+    assert.deepEqual(events, reference.events, 'Joint callback differs from isolated delivery')
+  }
+}
+
+function hostKey({ file, fixture, trace }) {
+  return JSON.stringify([file, fixture, trace.host.vehicle, trace.host.signals])
+}
+
 export async function auditScenarios(repo, root, fixtures, server) {
   const pack = openPreviewPackage(root)
   const input = readInputs(pack)
@@ -273,6 +291,13 @@ export async function auditScenarios(repo, root, fixtures, server) {
     ...row, ...compareScenario(result, input.scenes[row.file], createScenarioTrace),
   })))
   const bound = compareBoundCases(output, input, createScenarioTrace)
+  const isolated = new Map()
+  for (const [i, job] of hosts.entries()) {
+    if (job.trace.host.additionalOwners) continue
+    const key = hostKey(job)
+    if (!isolated.has(key)) isolated.set(key, new Map())
+    isolated.get(key).set(job.trace.host.owner, output.hosts[i])
+  }
   const deliveries = []
   const checked = hosts.map(({ trace, file, fixture }, i) => {
     const { owner, vehicle, additionalOwners, signals } = trace.host
@@ -283,6 +308,9 @@ export async function auditScenarios(repo, root, fixtures, server) {
       const { scene, source } = plans.get(file).get(signals[0])
       const starts = verifyReceiverActions(source, trace, result)
       const callbacks = verifyHostCallbacks(scene, trace, result)
+      if (hosts[i].joint && additionalOwners.every(id => !source.bySignal.get(signals[0]).get(id).entries.length)) {
+        verifyJointProjection(trace, result, isolated.get(hostKey(hosts[i])))
+      }
       deliveries.push({ ...identity, signals, occurrences: trace.events.length / (1 + additionalOwners.length),
         notifications: trace.events.length, starts, ...callbacks })
     }

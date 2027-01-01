@@ -136,7 +136,31 @@ it('leaves pure component actions to the action slot verifier', () => {
   const f = fixture()
   f.main.components[2] = component('Action')
   f.other.components = { 0: component('Action') }
+  f.output.events.splice(2)
+  f.output.events[1].entry = 'ActionComponent/receive/0'
   expect(f.run()).toEqual({ alarms: 0, commands: 0 })
+  f.output.events.push(f.effect)
+  expect(f.run).toThrow()
+})
+
+it('allows only a bound motion completion at the exact active deadline for mixed delivery', () => {
+  const f = fixture()
+  f.other.components = { 0: component('Action') }
+  f.main.components[2] = component('Motion')
+  f.scripts.main.nodes.end = { type: 'ScenarioEventNode', node: { 'ScenarioEventNode.eventName': 'Motion Sequence Stop' } }
+  f.output.motionClocks = [[11, 2, 1, false]]
+  f.output.events.splice(2)
+  f.output.events[0].commands.push([6, 11, 1])
+  f.output.events[1].entry = 'ActionComponent/receive/0'
+  const finish = { owner: 11, at: 3, entry: 'end', commands: [[8, 11, 0]] }
+  f.output.events.push(finish)
+  expect(f.run()).toEqual({ alarms: 0, commands: 0 })
+  for (const edit of [{ at: 2.9 }, { entry: 'custom' }, { owner: 12 }, { commands: [[1, 12, 1]] }]) {
+    f.output.events[2] = { ...finish, ...edit }
+    expect(f.run).toThrow()
+  }
+  f.output.events.splice(2, 1, finish, finish)
+  expect(f.run).toThrow()
 })
 
 it.each([
