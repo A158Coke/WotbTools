@@ -42,6 +42,21 @@ describe('Scenario child lookup evidence', () => {
     expect(rows[2]).toMatchObject({ trigger: { owner: 0, fixture: 'test' }, replays: 1 })
   })
 
+  it('keeps a joint failure out of the original replay count for the same source and trigger', () => {
+    const { output, scene, trace } = inputs()
+    output.cases = []
+    const ordinary = { file: 'scene', fixture: 'test', trace: { host: { owner: 0 } } }
+    const joint = { ...ordinary, joint: true, trace: { host: { owner: 0, additionalOwners: [9] } } }
+    output.hosts = [trace]
+    const old = auditLookups(output, [ordinary], () => scene)
+    output.hosts = [trace, trace, trace]
+    const rows = auditLookups(output, [ordinary, joint, joint], () => scene)
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toEqual(old[0])
+    expect(rows[1]).toMatchObject({ trigger: { owner: 0, fixture: 'test', additionalOwners: [9] },
+      isolated: 0, bound: 0, replays: 0, jointReplays: 2 })
+  })
+
   it('counts both top-level siblings only after an explicit parent step', () => {
     const { nodes, item, lookup, run } = inputs()
     nodes.parent = { type: 'ScenarioGetMemberNode', connections: [{ pinIn: 'object', target: 'self' }],

@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { auditLookups } from './verify-scenario-lookups.mjs'
+import { planHosts, verifyReceiverActions } from './verify-host-receivers.mjs'
+import { verifyHostCallbacks } from './verify-host-callbacks.mjs'
 import { openPreviewPackage } from './verify-scene-assets.mjs'
 import { loadPinnedReplayWasm } from './pinned-replay-wasm.mjs'
 
@@ -61,29 +63,32 @@ export function missingHostInput(data, signals) {
   }
 }
 
-async function bindFixtures(repo, fixtures, input, probe) {
+async function bindFixtures(repo, fixtures, input, probe, pack) {
   const { mod } = await loadPinnedReplayWasm(repo)
   const cases = JSON.parse(readFileSync(join(repo, 'tools/scene-motion/host-cases.json')))
-  const hosts = [], unavailable = []
+  const { plans, trials } = planHosts(cases, file => JSON.parse(pack.verified('effects/' + file)))
+  const hosts = [], unavailable = [], jointUnavailable = []
   for (const fixture of fixtures) {
     const raw = readFileSync(join(repo, 'common', fixture))
     const data = JSON.parse(mod.parsePlayback(raw))
-    for (const { file, owner, additionalOwners, signals } of cases) {
+    for (const { file, owner, additionalOwners, signals, joint } of trials) {
       const sceneSha256 = input.scenes[file]
       assert(sceneSha256, 'Missing host fixture scene ' + file)
       const reason = missingHostInput(data, signals)
       if (reason) {
-        unavailable.push({ fixture: basename(fixture), file, owner, reason })
+        const gap = { fixture: basename(fixture), file, owner, reason }
+        if (joint) jointUnavailable.push({ ...gap, additionalOwners })
+        else unavailable.push(gap)
         continue
       }
       const source = { owner, additionalOwners, signals, replaySha256: digest(raw), effectsSha256: input.effectsSha256 }
       for (const stream of hostCases(data, source, probe)) {
-        hosts.push({ file, fixture: basename(fixture), trace: { schema: 1, sceneSha256, ...stream } })
+        hosts.push({ file, fixture: basename(fixture), joint, trace: { schema: 1, sceneSha256, ...stream } })
       }
     }
   }
   assert(hosts.length, 'No matching host events')
-  return { hosts, unavailable }
+  return { hosts, unavailable, jointUnavailable, plans }
 }
 
 function compile(repo, root, request) {
@@ -255,12 +260,30 @@ function tally(rows) {
   }
 }
 
+// A pure, immediate particle receiver cannot change the primary
+// script's motion history. Require both projections to match the
+// independently compiled streams, including callbacks and empty writes.
+export function verifyJointProjection(input, output, isolated) {
+  const { owner, additionalOwners } = input.host
+  for (const id of [owner, ...additionalOwners]) {
+    const reference = isolated.get(id)
+    assert(reference?.status === 'ok', 'Missing isolated action comparison')
+    const events = output.events.filter(row => id === owner
+      ? !additionalOwners.includes(row.owner) : row.owner === id)
+    assert.deepEqual(events, reference.events, 'Joint callback differs from isolated delivery')
+  }
+}
+
+function hostKey({ file, fixture, trace }) {
+  return JSON.stringify([file, fixture, trace.host.vehicle, trace.host.signals])
+}
+
 export async function auditScenarios(repo, root, fixtures, server) {
   const pack = openPreviewPackage(root)
   const input = readInputs(pack)
   const { probeScenarioHost } = await server.ssrLoadModule('/src/scene/playback/scenarioHost.ts')
   const { createScenarioTrace } = await server.ssrLoadModule('/src/scene/playback/scenarioTrace.ts')
-  const { hosts, unavailable } = await bindFixtures(repo, fixtures, input, probeScenarioHost)
+  const { hosts, unavailable, jointUnavailable, plans } = await bindFixtures(repo, fixtures, input, probeScenarioHost, pack)
   const output = compile(repo, root, { ...input, hosts })
   assert.equal(output.hosts.length, hosts.length)
   assert(output.cases.length > 0)
@@ -268,15 +291,40 @@ export async function auditScenarios(repo, root, fixtures, server) {
     ...row, ...compareScenario(result, input.scenes[row.file], createScenarioTrace),
   })))
   const bound = compareBoundCases(output, input, createScenarioTrace)
-  const replays = tally(hosts.map(({ trace, file, fixture }, i) => ({
-    file, fixture, owner: trace.host.owner, vehicle: trace.host.vehicle, inputs: trace.events.length,
-    ...(trace.host.additionalOwners ? { additionalOwners: trace.host.additionalOwners } : {}),
-    ...compareScenario(output.hosts[i], input.scenes[file], createScenarioTrace, trace),
-  })))
+  const isolated = new Map()
+  for (const [i, job] of hosts.entries()) {
+    if (job.trace.host.additionalOwners) continue
+    const key = hostKey(job)
+    if (!isolated.has(key)) isolated.set(key, new Map())
+    isolated.get(key).set(job.trace.host.owner, output.hosts[i])
+  }
+  const deliveries = []
+  const checked = hosts.map(({ trace, file, fixture }, i) => {
+    const { owner, vehicle, additionalOwners, signals } = trace.host
+    const identity = { file, fixture, owner, vehicle, ...(additionalOwners ? { additionalOwners } : {}) }
+    const result = output.hosts[i]
+    const sample = compareScenario(result, input.scenes[file], createScenarioTrace, trace)
+    if (additionalOwners && !sample.reason) {
+      const { scene, source } = plans.get(file).get(signals[0])
+      const starts = verifyReceiverActions(source, trace, result)
+      const callbacks = verifyHostCallbacks(scene, trace, result)
+      if (hosts[i].joint && additionalOwners.every(id => !source.bySignal.get(signals[0]).get(id).entries.length)) {
+        verifyJointProjection(trace, result, isolated.get(hostKey(hosts[i])))
+      }
+      deliveries.push({ ...identity, signals, occurrences: trace.events.length / (1 + additionalOwners.length),
+        notifications: trace.events.length, starts, ...callbacks })
+    }
+    return { ...identity, inputs: trace.events.length, ...sample }
+  })
+  // Preserve the original series. The new joint runs replay the same
+  // occurrences, so adding their totals would inflate fixture coverage.
+  const replays = tally(checked.filter((_, i) => !hosts[i].joint))
+  const jointReplays = tally(checked.filter((_, i) => hosts[i].joint))
   return {
-    status: entries.rejected || bound.rejected || replays.rejected || unavailable.length ? 'review' : 'verified',
+    status: entries.rejected || bound.rejected || replays.rejected || jointReplays.rejected
+      || unavailable.length || jointUnavailable.length ? 'review' : 'verified',
     lookups: auditLookups(output, hosts, file => JSON.parse(pack.verified('effects/' + file))),
-    effectsSha256: input.effectsSha256, unavailable,
+    effectsSha256: input.effectsSha256, unavailable, jointUnavailable, jointReplays, deliveries,
     scenes: Object.keys(input.scenes).length, fixtures: fixtures.length, entries, bound, replays,
   }
 }
