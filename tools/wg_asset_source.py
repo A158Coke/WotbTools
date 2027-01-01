@@ -94,7 +94,7 @@ def source_records(source, root):
                    re.search(r'"444202"\s*\{[^{}]*"manifest"\s*"7030987145872185581"', text)]
         if not all(matches):
             raise ContractError(10, "STEAM_ACQUISITION_PROOF_MISMATCH", "app/depot/manifest/build 不符", path=acf)
-    elif "wgc-game-info" not in records:
+    elif "wgc-game-info" not in records and "wgc-acquisition" not in records:
         raise ContractError(10, "WGC_ACQUISITION_PROOF_MISSING", "缺 WGC 安装描述")
     package = source["package"]
     if package["state"] == "provided" and sha_file(safe_path(root, package["path"])) != package["sha256"]:
@@ -169,6 +169,10 @@ def wgc_identity(info, version, expect_build):
     client = game.find("part_versions/version[@name='client']")
     build = client.get("installed", "") if client is not None else ""
     ver = game.findtext("version_name", "")
+    return check_wgc_version(build, ver, version, expect_build)
+
+
+def check_wgc_version(build, ver, version, expect_build):
     match = re.fullmatch(r"(\d+\.\d+\.\d+)\.\d+_\d+ release/([^ ]+) WOTB_Win7_WGC", version)
     if not match or match[1] != ver or match[2] != ver or not re.fullmatch(re.escape(ver) + r"\.\d+", build):
         raise ContractError(10, "WGC_VERSION_MISMATCH", version, expected=f"{ver}/{build}")
@@ -213,7 +217,14 @@ def snapshot(data, records, dest, source, exclusions, visual_refresh):
                     "decoded_sha256": digest(decoded), "observed_value": observed}
     selection = source["selection"]
     if source["channel"] == "wgc-international-windows":
-        identity = wgc_identity(records["wgc-game-info"].read_bytes(), observed, selection["wgc_build"])
+        if "wgc-game-info" in records:
+            identity = wgc_identity(records["wgc-game-info"].read_bytes(), observed, selection["wgc_build"])
+        else:
+            proof = json.loads(records["wgc-acquisition"].read_bytes())
+            if proof["method"] != "official-7z" or proof["channel"] != CHANNEL:
+                raise ContractError(10, "WGC_ACQUISITION_PROOF_MISSING", "official full install required")
+            build = proof["build"]
+            identity = check_wgc_version(build, build.rsplit(".", 1)[0], observed, selection["wgc_build"])
     else:
         match = re.fullmatch(r"(\d+\.\d+\.\d+)\.\d+_\d+ release/([^ ]+)(?: WOTB_Win7)?", observed)
         if not match or match[1] != match[2]:
@@ -330,3 +341,24 @@ def read_baseline(root, pin, nations):
         modules[nation] = document["tanks"]
     return {"dataset": version["dataset_id"], "release": version["release"],
             "manifestSha256": pin}, modules
+
+
+def freeze_supplements(cfg, source_root, work):
+    from wg_asset_candidate import LOCK, digest
+    from export_tank_mechanics import LANGUAGES
+    overlays = {}
+    for entry in cfg["supplements"]:
+        if entry["purpose"] != "mechanic-localization" or entry["allowed_fields"] != LOCK["allowed_supplement_fields"]["mechanic-localization"]:
+            raise ContractError(13, "UNDECLARED_SUPPLEMENT", entry["purpose"])
+        lang = entry["language"]
+        src = safe_path(source_root, entry["path"])
+        blob = src.read_bytes()
+        if lang not in LANGUAGES or lang in overlays or digest(blob) != entry["sha256"]:
+            raise ContractError(10, "SUPPLEMENT_IDENTITY_MISMATCH", lang, path=src)
+        dest = work / "localizations" / (lang + ".yaml")
+        dest.parent.mkdir(exist_ok=True)
+        dest.write_bytes(blob)
+        overlays[lang] = entry["sha256"]
+    if set(overlays) != set(LANGUAGES):
+        raise ContractError(11, "MISSING_MECHANIC_LOCALIZATION", sorted(set(LANGUAGES) - overlays.keys()))
+    return overlays

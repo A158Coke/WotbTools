@@ -188,6 +188,8 @@ jobs:
         env:
           HEAD_SHA: ${{ needs.pr_identity.outputs.head_sha }}
         run: test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+      - name: Check WG consumer contract
+        run: python3 tools/wg_asset_contract.py check --repo . --lock tools/wg_assets.lock.json
       - name: Enforce repository hygiene
         shell: bash
         env:

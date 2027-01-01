@@ -143,6 +143,22 @@ def covers_production_path(production_path, owner_pattern):
             and production_path.startswith(owner_pattern[:-2]))
 for path in ("scripts/pr-preflight.mjs", "scripts/ci/preflight/frontend.json"):
     assert affected(path) == {"frontend", "deployment"}
+wg = load(workflow_dir / "wg-assets-update.yml")
+assert "deployment" in affected(".github/workflows/wg-assets-update.yml")
+assert wg["permissions"] == {"contents": "read"}
+assert wg["concurrency"]["cancel-in-progress"] == "false"
+assert set(wg["on"]) == {"schedule", "workflow_dispatch"}
+assert wg["on"]["schedule"] == [{"cron": "17 2 * * *"}]
+assert wg["on"]["workflow_dispatch"]["inputs"]["mode"]["default"] == "dry-run"
+assert "refs/heads/main" in wg["jobs"]["mode"]["if"]
+runner = wg["jobs"]["run"]
+assert runner["environment"] == "wg-${{ needs.mode.outputs.value }}"
+assert "wg-assets" in runner["runs-on"]
+assert runner["steps"][0]["with"]["persist-credentials"] == "false"
+assert "== 'publish'" in runner["steps"][1]["env"]["WRITE_KEY"]
+assert "== 'recover'" in runner["steps"][1]["env"]["WRITE_KEY"]
+assert "tools/wg_asset_contract.py check" in json.dumps(jobs["source_quality"])
+
 assert affected("frontend/src/styles/base.css") == {"frontend"}
 for tier in range(1, 11):
     assert {"python", "frontend", "business_api", "ai_service"} <= affected(

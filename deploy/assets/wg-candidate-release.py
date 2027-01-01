@@ -1,6 +1,7 @@
 """Install and promote a verified candidate under the asset origin's existing publish lock (Linux)."""
 
 import argparse
+from contextlib import ExitStack
 import fcntl
 import hashlib
 import json
@@ -100,6 +101,13 @@ def check_public(origin, root, expected_default, protected):
     _, expected = expected_default
     ensure(json.loads(read("versions.json"))["default"] == expected["dataset"], "公网默认目录与预期不符")
     ensure(hashlib.sha256(read("manifest.json")).hexdigest() == expected["manifest"], "公网默认内容不符")
+    version = json.loads(read(f"v/{expected['dataset']}/version.json"))
+    ensure((version["release"], version["manifest_sha256"], version["content_digest"]) ==
+           (expected["release"], expected["manifest"], expected["content"]), "默认版本身份不符")
+    rows = json.loads((root / "current/manifest.json").read_bytes())["files"]
+    for row in rows:
+        if row["path"] in ("index.json", "tank/23105.json", "research/modules/france.json"):
+            ensure(hashlib.sha256(read(row["path"])).hexdigest() == row["sha256"], "默认关键资源内容不符")
     for name, prior in protected.items():
         ensure(identity(root, name) == prior, f"受保护的 {name} 发生变化")
         v = json.loads(read(f"v/{name}/version.json"))
@@ -107,15 +115,64 @@ def check_public(origin, root, expected_default, protected):
                (prior["release"], prior["manifest"], prior["content"]), f"公开路径 {name} 内容身份变化")
 
 
+def directory_id(path):
+    s = path.lstat()
+    return [s.st_dev, s.st_ino]
+
+
+def reclaim_install(root, op, validate_release):
+    """Under .publish.lock after rollback. Never collect a reused or legacy release."""
+    if op["command"] != "install-candidate" or "stagedDirectory" not in op:
+        return
+    target = op["target"]
+    name = op["newRelease"]
+    ensure(re.fullmatch(r"wg-[0-9a-f]{64}", name) and name == target["release"]
+           and re.fullmatch(r"[0-9a-f]{32}", op["operation"]), "rollback_conflict: release identity")
+    installed = root / "releases" / name
+    discard = root / (".wg-discard-" + op["operation"])
+    # The directory inode survives rename. A private discard can be partially
+    # removed after an interrupted cleanup, so never re-enter it by name alone.
+    if not os.path.lexists(discard) and not os.path.lexists(installed):
+        return
+    path = discard if os.path.lexists(discard) else installed
+    ensure(path.is_dir() and not path.is_symlink() and directory_id(path) == op["stagedDirectory"],
+           "rollback_conflict: release replaced")
+    ensure(name != op["default"]["release"] and all(v["release"] != name for v in op["protected"].values()),
+           "rollback_conflict: protected release")
+    pointers = [*root.iterdir(), *(root / "datasets").iterdir()]
+    ensure(not any(p.is_symlink() and p.resolve().is_relative_to(path) for p in pointers),
+           "rollback_conflict: release referenced")
+    if path == installed:
+        validate_release(target)
+        version = json.loads((installed / "version.json").read_bytes())
+        ensure(version["dataset_id"] == target["dataset"] and version["release"] == name
+               and version["manifest_sha256"] == sha_file(installed / "manifest.json") == target["manifest"]
+               and version["content_digest"] == target["content"], "rollback_conflict: release changed")
+        installed.rename(discard)
+        sync_directory(installed.parent)
+        sync_directory(root)
+    ensure(directory_id(discard) == op["stagedDirectory"], "rollback_conflict: discard replaced")
+    shutil.rmtree(discard)
+    sync_directory(root)
+
+
 def execute(args, root, helper, lock):
+    with ExitStack() as cleanup:
+        return _execute(args, root, helper, lock, cleanup)
+
+
+def _execute(args, root, helper, lock, cleanup):
     journal = root / ".wg-operation.json"
     receipts = root / ".wg-receipts"
-    receipts.mkdir(mode=0o700, exist_ok=True)
+    stage = None
     env = {**os.environ, "WOTB_ASSET_ROOT": str(root), "ASSET_RELEASE_TOOL": str(helper), "WG_LOCK_FD": str(lock)}
     def ds(*params):
         subprocess.run(["bash", str(HERE / "dataset.sh"), *params], env=env, pass_fds=(lock,), check=True)
     def release(*params):
         subprocess.run([sys.executable, str(helper), *map(str, params)], check=True)
+    def validate_release(target):
+        release("verify", "--pack", root / "releases" / target["release"], "--full")
+
     def restore(op):
         name = dataset_id(op["name"])
         before = op["links"]
@@ -130,6 +187,7 @@ def execute(args, root, helper, lock):
         ensure(current_links in (before, expected_links), "rollback_conflict: dataset/alias 已有其他更改")
         observed = default(root)
         prior = previous_default(root, op, observed)
+        validate_release(op["default"])
         if observed != prior:
             ensure(op["command"] == "default" and observed == ("datasets/" + name, op["target"]),
                    "rollback_conflict: 默认链接或发布身份已有其他更改")
@@ -143,15 +201,24 @@ def execute(args, root, helper, lock):
         ds("verify")
         check_public(op["origin"], root, prior, op["protected"])
         ensure(links(root) == before, "指针恢复不完整")
+        reclaim_install(root, op, validate_release)
         write_state(receipts / (op["operation"] + ".json"), {**op, "status": "recovered"})
         journal.unlink()
         sync_directory(root)
     if args.command == "recover-candidate":
         ensure(journal.is_file(), "没有待恢复的操作")
+        receipts.mkdir(mode=0o700, exist_ok=True)
         op = json.loads(journal.read_bytes())
         ensure(args.operation == op["operation"], "恢复 operation ID 不匹配")
         completed = receipts / (op["operation"] + ".json")
-        if completed.is_file() and json.loads(completed.read_bytes())["status"] == "verified":
+        if completed.is_file():
+            saved = json.loads(completed.read_bytes())
+            ensure(saved["status"] in ("verified", "recovered") and saved == {**op, "status": saved["status"]},
+                   "rollback_conflict: COMMIT_UNKNOWN")
+        if completed.is_file() and saved["status"] == "verified":
+            ensure(links(root) == {**op["links"], op["name"]: "../releases/" + op["target"]["release"]},
+                   "rollback_conflict: aliases")
+            validate_release(op["target"])
             expected = (previous_default(root, op, default(root)) if op["command"] == "install-candidate"
                         else ("datasets/" + op["name"], op["target"]))
             ensure(identity(root, op["name"]) == op["target"], "rollback_conflict: 已验证的目标身份改变")
@@ -174,11 +241,13 @@ def execute(args, root, helper, lock):
         candidate = args.candidate.resolve(strict=True)
         ensure(not candidate.is_relative_to(root), "候选必须来自发布树外的私有暂存目录")
         c = verify_candidate(candidate)
+        if "approval" in c["recipe"] and not args.private_rehearsal:
+            ensure(getattr(args, "guard", None), "自动候选必须通过受限发布入口")
         name = dataset_id(c["candidate_id"])
         ensure(not os.path.lexists(root / "datasets" / (name + ".new")), "安装临时链接路径已存在，请先核对现场")
         ensure(candidate.name == name and not any(p.name == "staging" for p in candidate.parents),
                "安装入口只接受按最终 candidate ID 命名的交付目录")
-        if c["distribution"] != "approved" or c["recipe"]["generator"]["dirty"]:
+        if args.private_rehearsal or c["distribution"] != "approved" or c["recipe"]["generator"]["dirty"]:
             ensure(args.private_rehearsal and (root / ".private-rehearsal").is_file()
                    and urlsplit(args.origin).hostname in ("localhost", "127.0.0.1", "::1")
                    and root != Path("/srv/wotb-assets"), "候选仅允许在私有隔离源站验收")
@@ -190,14 +259,13 @@ def execute(args, root, helper, lock):
             v = json.loads((installed / "version.json").read_bytes())
             ensure({k: val for k, val in v.items() if k != "stamped_at"} == c["pack"]["stable_version"], "同 ID release 内容冲突")
         else:
-            with tempfile.TemporaryDirectory(dir=root, prefix=".wg-stage-") as staging:
-                stage = Path(staging) / name
-                shutil.copytree(candidate / "pack", stage)
-                release("verify", "--pack", stage, "--full")
-                ensure(sha_file(stage / "manifest.json") == target["manifest"], "暂存副本哈希不符")
-                stamped = json.loads((stage / "version.json").read_bytes())
-                ensure({k: v for k, v in stamped.items() if k != "stamped_at"} == c["pack"]["stable_version"], "暂存版本身份不符")
-                stage.rename(installed)
+            staging = cleanup.enter_context(tempfile.TemporaryDirectory(dir=root, prefix=".wg-stage-"))
+            stage = Path(staging) / name
+            shutil.copytree(candidate / "pack", stage)
+            release("verify", "--pack", stage, "--full")
+            ensure(sha_file(stage / "manifest.json") == target["manifest"], "暂存副本哈希不符")
+            stamped = json.loads((stage / "version.json").read_bytes())
+            ensure({k: v for k, v in stamped.items() if k != "stamped_at"} == c["pack"]["stable_version"], "暂存版本身份不符")
         ensure(name not in before or identity(root, name) == target, "同 ID dataset 已绑定其他内容")
     else:
         name = dataset_id(args.dataset)
@@ -213,9 +281,22 @@ def execute(args, root, helper, lock):
     op = {"operation": uuid4().hex, "command": args.command, "origin": args.origin,
           "name": name, "oldCurrent": old_link, "default": old, "target": target, "links": before,
           "oldCatalogSha256": sha_file(root / "versions.json"), "protected": protected, "status": "pending"}
+    guard = getattr(args, "guard", None)
+    if guard:
+        op["automation"] = guard(old, target)
+    # No release, link or receipt exists for a rejected installation. A crash
+    # after the rename is covered by the same journal as the subsequent link.
+    if stage is not None:
+        op["newRelease"] = target["release"]
+        op["stagedDirectory"] = directory_id(stage)
+    receipts.mkdir(mode=0o700, exist_ok=True)
     write_state(journal, op)
     try:
         if args.command == "install-candidate":
+            if stage is not None:
+                ensure(not os.path.lexists(installed), "暂存后目标 release 已出现")
+                stage.rename(installed)
+                sync_directory(installed.parent)
             ds("link", "--dataset", name, "--release", target["release"])
         else:
             ds("default", "--dataset", name)
@@ -223,15 +304,28 @@ def execute(args, root, helper, lock):
                         target["release"], "--expected-manifest-sha256", target["manifest"]], env=env, check=True, timeout=900)
         expected = (old_link, old) if args.command == "install-candidate" else ("datasets/" + name, target)
         check_public(args.origin, root, expected, protected)
-        write_state(receipts / (op["operation"] + ".json"), {**op, "status": "verified"})
-        if args.command == "install-candidate":
-            write_state(receipts / (name + ".verified.json"), {"origin": args.origin, "target": target,
-                       "operation": op["operation"]})
-        journal.unlink()
-        sync_directory(root)
     except Exception:
         restore(op)
         raise
+    commit(root, op)
+    return op
+
+
+def commit(root, op):
+    # replace may already be durable even if the subsequent directory fsync failed.
+    receipts = root / ".wg-receipts"
+    try:
+        write_state(receipts / (op["operation"] + ".json"), {**op, "status": "verified"})
+    except OSError as exc:
+        raise RuntimeError("COMMIT_UNKNOWN") from exc
+    try:
+        if op["command"] == "install-candidate":
+            write_state(receipts / (op["name"] + ".verified.json"), {"origin": op["origin"],
+                        "target": op["target"], "operation": op["operation"]})
+        (root / ".wg-operation.json").unlink()
+        sync_directory(root)
+    except OSError as exc:
+        raise RuntimeError("COMMITTED_CLEANUP_PENDING") from exc
 
 
 def main():

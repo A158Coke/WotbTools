@@ -104,6 +104,8 @@ Stage 与 Repair 要求候选下载源读取成功；Publish 在公布新版本�
 
 ## WG 车辆资产候选
 
+每日检查、策略建锁、私有缓存、受限接收和恢复见[WG 资产自动化运维说明](../../docs/operations/wg-assets-automation.md)。自动化默认关闭。自动生成的候选只从受限入口申请公开安装，私有演练仍需隔离标记和回环源站。下文的一期固定样本和手工命令用于复核。
+
 使用 Linux x86_64、Python 3.12、Git 和锁定的 Rust 工具链。操作入口是 `tools/wg-assets.py`。build 读取完整、已解包的 Windows `Data/`，支持取证 probe 和严格校验后的 candidate。一期验收使用 WGC 国际正式服 `wg-wgc-win-11220-6639`，安装组件 build 为 `11.22.0.6639`。Steam app `444200`、depot `444202`、manifest `7030987145872185581`、build `26588673` 在仓内 [sample.lock.json](../../tools/wg-assets/sample.lock.json) 保留为未取得的历史参考，状态为 `SAMPLE_UNAVAILABLE`。
 
 ### 准备固定工具与样本
@@ -189,7 +191,9 @@ bash deploy/assets/rehearse-wg-candidate.sh "$candidate_dir" \
   /inputs/agent /inputs/previous-pack /inputs/supertest-pack
 ```
 
-发布环境从受控的本仓 checkout 调用工具。先将已获分发授权的候选放在静态伺服树以外的私有目录，配置固定的 `ASSET_RELEASE_TOOL`，然后执行独立安装。安装在已有发布锁下核对全部文件，同盘暂存并原子落位。相同身份重试保留原 release 和其首次打戳时间，冲突会返回非零。当前默认与既有超测/别名逐项核验。
+自动任务会在每次申请推广前执行同一脚本的 `--http-only` 分支。它只在隔离源站安装和读取本次候选，不切换默认或注入故障。调用格式为 `bash deploy/assets/rehearse-wg-candidate.sh --http-only "$candidate_dir" /inputs/agent /inputs/previous-pack /work/private-install.json`，最后一个参数是本次私有回执的输出路径。脚本使用受限临时目录并只监听 127.0.0.1。
+
+以下为手工候选命令，自动候选的生产安装须走[受限接收入口](../../docs/operations/wg-assets-automation.md)。发布环境从受控的本仓 checkout 调用工具。先将已获分发授权的候选放在静态伺服树以外的私有目录，配置固定的 `ASSET_RELEASE_TOOL`，然后执行独立安装。安装在已有发布锁下核对全部文件，同盘暂存并在最终资格检查和事务日志落盘后原子落位。相同身份重试保留原 release 和其首次打戳时间，冲突会返回非零。当前默认与既有超测/别名逐项核验。
 
 ```bash
 export WOTB_ASSET_ROOT=/srv/wotb-assets ASSET_RELEASE_TOOL=/srv/wotb-assets/bin/asset_release.py

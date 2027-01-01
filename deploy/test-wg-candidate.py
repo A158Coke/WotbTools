@@ -1,5 +1,8 @@
 """Run the real helper, transaction and Caddy checks with small, distributable fixture packs."""
 
+import argparse
+import fcntl
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -22,7 +25,8 @@ def run(label, script, *args):
 def test_layout(work, agent):
     baseline, data = work / "baseline", work / "data"
     write_json(baseline / "index.json", {"maps": {"17": {"key": "baked"}}})
-    for rel in ("map/baked/ground.webp", "map2d/index.json", "cover/baked.webp", "sound/wpn/test",
+    for rel in ("attachments/a", "garage/hangar/scene.glb", "gun-effects/index.json", "camouflage/catalog.json",
+                "data/equalizer.json", "glb/1/phase.json", "glb/1/track_damage.glb", "map/baked/ground.webp", "map2d/index.json", "cover/baked.webp", "sound/wpn/test",
                 "glb/1/model.glb", "glb/1/collision.glb", "suspension/1.json", "tread/1.json",
                 "tread/textures.json", "tread/textures/track.webp", "tank/2.json", "glb/2/model.glb",
                 "tank_images/1.webp", "ui/flags/stale.webp"):
@@ -78,6 +82,36 @@ def test_layout(work, agent):
         stage_baseline(baseline, data, {"1"}, {}, {"2"})
 
 
+def test_late_rejection(work, helper, candidate, receipt):
+    spec = importlib.util.spec_from_file_location("release", ROOT / "deploy/assets/wg-candidate-release.py")
+    release = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(release)
+    origin = work / "rejected"
+    (origin / "datasets").mkdir(parents=True)
+    (origin / "releases").mkdir()
+    (origin / ".private-rehearsal").touch()
+    shutil.copytree(work / "previous", origin / "releases/previous")
+    (origin / "datasets/previous").symlink_to("../releases/previous")
+    (origin / "current").symlink_to("datasets/previous")
+    write_json(origin / "versions.json", {"default": "previous"})
+    initial = release.default(origin)
+    prior = inventory(origin / "releases")
+    def reject(old, target):
+        assert old == initial[1] and target["dataset"] == receipt["candidate_id"]
+        assert list(origin.glob(".wg-stage-*/*/manifest.json"))
+        assert not (origin / "releases" / target["release"]).exists()
+        raise ValueError("source changed before installation")
+    args = argparse.Namespace(command="install-candidate", candidate=candidate, private_rehearsal=True,
+                              origin="http://127.0.0.1:1", guard=reject)
+    with (origin / ".publish.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with TestCase().assertRaisesRegex(ValueError, "source changed"):
+            release.execute(args, origin, helper, lock.fileno())
+    assert release.default(origin) == initial and release.links(origin) == {"previous": "../releases/previous"}
+    assert inventory(origin / "releases") == prior
+    assert not list(origin.glob(".wg-*"))
+
+
 def test(repo):
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
@@ -112,7 +146,14 @@ def test(repo):
         write_json(candidate / "evidence/input-source-proof.json", {"fixture": True})
         write_json(candidate / "evidence/field-coverage.json", {"fixture": True})
         from wg_asset_candidate import seal_candidate
-        seal_candidate(candidate, recipe, json.loads((pack / "version.json").read_bytes()), {"fixture": True})
+        receipt = seal_candidate(candidate, recipe, json.loads((pack / "version.json").read_bytes()), {"fixture": True})
+        test_late_rejection(work, helper, candidate, receipt)
+        from wg_update import isolated_install
+        from wg_policy import verify_isolation
+        op = isolated_install(work, candidate, repo, work / "previous")
+        previous = load(work / "previous/version.json")
+        verify_isolation(op, receipt, {"dataset": "previous", "release": "previous",
+                                      "manifest": previous["manifest_sha256"], "content": previous["content_digest"]})
         subprocess.run(["bash", str(ROOT / "deploy/assets/rehearse-wg-candidate.sh"), str(candidate), str(repo),
                         str(work / "previous"), str(work / "supertest")], env={**os.environ, "TMPDIR": str(work)}, check=True)
         # A second internally consistent pack with the same recipe must not rebind the first release.

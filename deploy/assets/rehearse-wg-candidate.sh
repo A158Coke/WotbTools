@@ -2,7 +2,12 @@
 # Linux rehearsal. All mutations are confined to a fresh private origin.
 set -Eeuo pipefail
 umask 077
-[[ $# == 4 ]] || { echo "usage: $0 <candidate> <agent-git-repo> <previous-pack> <supertest-pack>" >&2; exit 2; }
+http_only=0
+if [[ "${1:-}" == --http-only ]]; then
+  http_only=1
+  shift
+fi
+[[ $# == 4 ]] || { echo "usage: $0 [--http-only] <candidate> <agent-git-repo> <previous-pack> <supertest-pack|receipt>" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
 candidate="$(realpath "$1")"
 agent="$(realpath "$2")"
@@ -27,15 +32,27 @@ seed() {
   mkdir "$root/releases/$release"
   # These fixtures are read-only. Use physical copies when a filesystem cannot hardlink them.
   cp -al "$pack"/. "$root/releases/$release/" 2>/dev/null || cp -a "$pack"/. "$root/releases/$release/"
-  ds link --dataset "$id" --release "$release" "$@"
+  if [[ "$id" == wg-* && "${1:-}" == --default ]]; then
+    # An already-installed WG baseline cannot be introduced by dataset.sh link.
+    # Recreate its verified pointers only inside this fresh private fixture.
+    [[ "$release" =~ ^wg-[0-9a-f]{64}$ && "$id" == "${release:0:35}" ]]
+    mkdir "$root/datasets"
+    ln -s "../releases/$release" "$root/datasets/$id"
+    ln -s "datasets/$id" "$root/current"
+    ds catalog --default "$id"
+  else
+    ds link --dataset "$id" --release "$release" "$@"
+  fi
 }
 old="$(field "$3/version.json" dataset_id)"
 old_release="$(field "$3/version.json" release)"
 old_sha="$(field "$3/version.json" manifest_sha256)"
-xi="$(field "$4/version.json" dataset_id)"
-xi_release="$(field "$4/version.json" release)"
 seed "$(realpath "$3")" "$old" "$old_release" --default
-seed "$(realpath "$4")" "$xi" "$xi_release"
+if (( ! http_only )); then
+  xi="$(field "$4/version.json" dataset_id)"
+  xi_release="$(field "$4/version.json" release)"
+  seed "$(realpath "$4")" "$xi" "$xi_release"
+fi
 # An existing origin can serve its canonical default through a retired URL alias.
 alias_id="rehearsal-previous-alias"
 while [[ -L "$root/datasets/$alias_id" ]]; do alias_id+="-x"; done
@@ -52,10 +69,12 @@ python3 - "$here/Caddyfile" "$work" "$base" <<'PY'
 import sys
 from pathlib import Path
 src, work, base = sys.argv[1:]
-config = Path(src).read_text().replace("assets.wotbtools.com {", base + " {")
-for route in ("current", "datasets", ""):
+config = Path(src).read_text().replace("assets.wotbtools.com {", base + " {\n\tbind 127.0.0.1")
+for route in ("current", "datasets", "diffs", ""):
     root = "/srv/wotb-assets" + ("/" + route if route else "")
     config = config.replace("root * " + root + "\n", f'root * "{Path(work) / "origin" / route}"\n')
+config = config.replace("/srv/wotb-downloads", str(Path(work) / "downloads"))
+assert not any(line.strip().startswith("root * /srv/wotb-") for line in config.splitlines())
 (Path(work) / "Caddyfile").write_text(config)
 PY
 export XDG_DATA_HOME="$work/caddy-data" XDG_CONFIG_HOME="$work/caddy-config"
@@ -64,6 +83,14 @@ server=$!
 trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
 curl -fsS --retry 20 --retry-connrefused --retry-delay 1 "$base/versions.json" -o /dev/null
 install=(install-candidate --candidate "$candidate" --origin "$base" --private-rehearsal)
+if (( http_only )); then
+  ds "${install[@]}"
+  [[ "$(readlink "$root/current")" == "datasets/$alias_id" && ! -e "$root/.wg-operation.json" ]]
+  op="$(field "$root/.wg-receipts/$id.verified.json" operation)"
+  [[ "$op" =~ ^[0-9a-f]{32}$ ]]
+  cp "$root/.wg-receipts/$op.json" "$4"
+  exit 0
+fi
 link_tmp="$root/datasets/$id.new"
 printf '%s\n' 'existing' > "$link_tmp"
 if ds "${install[@]}" >"$work/existing-link-path.log" 2>&1; then
@@ -127,10 +154,35 @@ ds recover-candidate --operation "$install_op"
 [[ ! -L "$link_tmp" && ! -e "$link_tmp" && ! -L "$root/datasets/$id" && ! -f "$root/.wg-operation.json" ]]
 [[ "$(readlink "$root/current")" == "datasets/$alias_id" ]]
 [[ "$(field "$root/.wg-receipts/$install_op.json" status)" == recovered ]]
+[[ ! -e "$root/releases/$release" ]]
+# Stop the real HTTP verification only after the new release and link exist.
+mkdir "$work/reject-http"
+cat > "$work/reject-http/curl" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ -f "$WG_TEST_RELEASE/manifest.json" && -L "$WG_TEST_LINK" ]]
+echo "injected HTTP failure after link" >&2
+exit 22
+SH
+chmod +x "$work/reject-http/curl"
+reject_http() {
+  if PATH="$work/reject-http:$PATH" WG_TEST_RELEASE="$root/releases/$release" WG_TEST_LINK="$root/datasets/$id" \
+      ds "${install[@]}" >"$work/reject-http.log" 2>&1; then
+    echo "accepted failed HTTP verification" >&2; exit 1
+  fi
+  grep -q "injected HTTP failure after link" "$work/reject-http.log"
+  [[ "$(readlink "$root/current")" == "datasets/$alias_id" && ! -e "$root/.wg-operation.json" ]]
+  ! compgen -G "$root/.wg-discard-*" >/dev/null || exit 1
+}
+reject_http
+[[ ! -e "$root/releases/$release" && ! -L "$root/datasets/$id" && ! -f "$root/.wg-receipts/$id.verified.json" ]]
 ds "${install[@]}"
 cmp "$root/current/manifest.json" "$3/manifest.json"
 [[ "$(readlink "$root/current")" == "datasets/$alias_id" && "$(field "$root/versions.json" default)" == "$old" ]]
 cp "$root/releases/$release/version.json" "$work/first-version.json"
+reject_http
+cmp "$work/first-version.json" "$root/releases/$release/version.json"
+[[ -L "$root/datasets/$id" && -f "$root/.wg-receipts/$id.verified.json" ]]
 ds install-candidate --candidate "$candidate" --origin "$base" --private-rehearsal
 cmp "$work/first-version.json" "$root/releases/$release/version.json"
 # Change one byte in the disposable origin's private copy to exercise the non-default HTTP and full-pack checks.
@@ -188,6 +240,21 @@ ds recover-candidate --operation "$op"
 [[ "$(readlink "$root/current")" == "datasets/$alias_id" && "$(field "$root/versions.json" default)" == "$old" ]]
 cmp "$root/current/manifest.json" "$3/manifest.json"
 ds "${promote[@]}"
+# Simulate the precise state after the verified receipt fsync, before journal unlink.
+committed="$(python3 - "$root" "$id" <<'PY'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+ops = [json.loads(p.read_bytes()) for p in (root / ".wg-receipts").glob("*.json")]
+op, = [r for r in ops if r.get("status") == "verified" and r["command"] == "default" and r["name"] == sys.argv[2]]
+op["status"] = "pending"
+(root / ".wg-operation.json").write_text(json.dumps(op))
+print(op["operation"])
+PY
+)"
+ds recover-candidate --operation "$committed"
+[[ "$(readlink "$root/current")" == "datasets/$id" && ! -f "$root/.wg-operation.json" ]]
+[[ "$(field "$root/.wg-receipts/$committed.json" status)" == verified ]]
 if ds "${promote[@]}"; then echo "stale old identity accepted" >&2; exit 1; fi
 ds default --dataset "$old" --origin "$base" --expected-release "$old_release" --expected-manifest-sha256 "$old_sha" \
   --expected-old-dataset "$id" --expected-old-release "$release" --expected-old-manifest-sha256 "$sha"
