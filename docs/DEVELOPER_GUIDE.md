@@ -684,6 +684,8 @@ Sponsor QR 不进仓库：配置与收款码作为 **GitHub Release 资产**发�
 
 Grafana 现有六个由 TF 管理的 dashboard：WotbTools Engineering Overview，以及五个产品 dashboard：Active users (home)、Feature usage、Android downloads、AI token usage 和 Backend error logs。客户端遥测使用有界的 `/api/observability/events` 契约；已认证活动需要仅在运行时提供的 `WOTB_OBSERVABILITY_HASH_KEY`。Yecao Alloy 同时采集 ai-service 日志。dashboard 删除或替换没有允许名单；datasource 删除仍受保护。可查询历史保留七天，Loki 异步删除，Docker 原始日志按大小轮转。精确计数、隐私、用量缺失与保留限制见 `docs/operations/observability.md`。
 
+Business API 仅在独立的管理子上下文注册 `PrometheusCompressionConfiguration`，通过 `ManagementContextConfiguration.imports` 加载。保持该类在 `com.wotb.web` 扫描范围外，防止将压缩设置带入业务端口。镜像冒烟测试会验证两种指标格式的 gzip 协商、解压和明文回退，见[运行手册](operations/observability-runbook.md#business-api-指标压缩)。
+
 生产健康调查入口位于 `deploy/observability/production-health/`。有新调查时，GPT-6.2 Sol 只读取脱敏投影，普通批次使用 xhigh，包含严重告警时使用 max。AI 调查报告看板从 Prometheus 读取状态变化，由独立摘要单元为 Loki 提供脱敏报告。私有 systemd 模板与程序同目录，凭据只在运行时装载。改动规则或告警标签时同步核对 `health_contract.py` 以及 promtool 与隔离演练；部署身份由各服务的部署脚本写入并通过私有管理面暴露。改动 Yecao 发布流程或 Prometheus 挂载时，运行 `bash deploy/test-ai-deploy-isolation.sh` 验证单独发布 AI 对运行实例的影响。详见 [值班手册](operations/observability-runbook.md#dsh-生产健康调查)。
 
 工程健康：Yecao `dev-metrics-exporter` 每 15 分钟刷新 GitHub 数据，使用内存快照，Prometheus 每 15 秒独立抓取。权威语义与恢复方式见[工程指标](architecture/engineering-metrics.md)。不提供开发者排名或生产力评分。

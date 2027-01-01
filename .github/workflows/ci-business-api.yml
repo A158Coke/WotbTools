@@ -72,6 +72,31 @@ jobs:
             --retry-delay 2 --retry-max-time 120 --max-time 5 \
             http://127.0.0.1:8088/actuator/health/readiness | jq -e '.status == "UP"'
           curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8087/api/health
+          python3 - <<'PY'
+          import gzip
+          from urllib.request import Request, urlopen
+
+          for mime in ("text/plain", "application/openmetrics-text"):
+              for encoding in ("gzip", "identity", "gzip;q=0"):
+                  request = Request("http://127.0.0.1:8088/actuator/prometheus",
+                                    headers={"Accept": mime, "Accept-Encoding": encoding})
+                  with urlopen(request, timeout=10) as response:
+                      assert response.status == 200
+                      assert response.headers.get_content_type() == mime
+                      expected = "gzip" if encoding == "gzip" else "identity"
+                      assert response.headers.get("Content-Encoding", "identity") == expected
+                      data = response.read()
+                      if expected == "gzip":
+                          assert "accept-encoding" in response.headers.get("Vary", "").lower()
+                          data = gzip.decompress(data)
+                      assert b"jvm_memory_used_bytes" in data, mime
+                      if mime == "application/openmetrics-text":
+                          assert data.rstrip().endswith(b"# EOF")
+
+          for path in ("8088/actuator/health/readiness", "8087/api/health"):
+              with urlopen(Request("http://127.0.0.1:" + path, headers={"Accept-Encoding": "gzip"}), timeout=5) as response:
+                  assert response.status == 200 and not response.headers.get("Content-Encoding")
+          PY
   backend:
     name: Business API modules
     runs-on: ubuntu-latest

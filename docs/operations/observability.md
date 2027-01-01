@@ -5,7 +5,7 @@ dashboard 回答维护者的问题：谁使用了产品、打开了哪些功能�
 ## 归属与拓扑
 
 - Yecao 托管 Prometheus、Loki、Alloy、Grafana、node-exporter、dev-metrics-exporter 以及独立的 ai-service。
-- TX business-api 在 WireGuard `10.20.0.1:8088` 上暴露管理指标。TX `alloy-tx` 把 business-api、Keycloak、frontend APK 下载与 Caddy 日志发送到 Yecao 的 Loki（`10.20.0.2:3100`）。
+- TX business-api 在 WireGuard `10.20.0.1:8088` 上暴露管理指标。独立管理服务器对达到默认大小门槛的 Prometheus 文本与 OpenMetrics 响应协商 gzip，见[指标压缩检查](observability-runbook.md#business-api-指标压缩)。TX `alloy-tx` 把 business-api、Keycloak、frontend APK 下载与 Caddy 日志发送到 Yecao 的 Loki（`10.20.0.2:3100`）。
 - Yecao Alloy 按精确的 Compose service label 采集 `ai-service`。其基于名称的 backend/Keycloak/frontend 规则保留给部署 canary。
 - Grafana 在 `10.20.0.2:3000` 上私有运行，经 TX Caddy 在 https://monitor.wotbtools.com 暴露。匿名登录与注册均已禁用。
 - `infra/tofu/grafana` 单独拥有 dashboard；canonical JSON 位于 `deploy/observability/grafana/dashboards`。datasource 仍由只读文件 provisioning 提供，UID 为 `prometheus` 与 `loki`。
