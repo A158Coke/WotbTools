@@ -12,6 +12,7 @@ import { setupAttachmentAnimation, setupCosmeticMotion } from './cosmeticMotion.
 import { setupParticleEffects } from './cosmeticParticles.js'
 import { setupCosmeticFades } from './cosmeticFades.js'
 import { validRestPreview } from './restPreview.js'
+import { validIdleAlarm } from './idleAlarm.js'
 import { validDestroyedIdle } from './destroyedIdle.js'
 import { idlePlan } from './idlePreview.js'
 import { setupCosmeticVisibility } from './cosmeticVisibility.js'
@@ -338,6 +339,7 @@ export function createAppearanceScene(deps: {
       work.push(['attachment', attachment.select(identity, async (isCurrent) => {
         if (!placement || placement.error || !placement.parts?.length) return null
         const parts = inGarage ? placement.parts : placement.parts.filter(part => !part.hangarOnly)
+        if (selection.attachmentState === 'idle-alternate' && state !== 'idle-alternate') return null
         if (idle !== undefined && (!state || !parts.some(part => part.states?.[state]?.idlePreview === true))) return null
         const variants = attachmentVariants(parts, Math.random, state, choice)
         if (variants.length !== parts.length) return null
@@ -353,7 +355,9 @@ export function createAppearanceScene(deps: {
           const indices = selected?.userData.wotbPreviewAnimations
           const clips = previewAnimations(animations, indices, slot!.scene !== undefined && scenes.length > 1)
           const plan = selected && clips && idlePlan(selected, clips, slot!.part, state, idle)
-          if (!selected || !clips || plan === false || !validRestPreview(selected, clips, slot!.part, state, scenes.length)) {
+          if (!selected || !clips || plan === false
+              || !validRestPreview(selected, clips, slot!.part, state, scenes.length)
+              || !validIdleAlarm(selected, clips, slot!.part, state, scenes.length)) {
             disposeModelScenes(scenes, deps.disposeDetachedModel)
             return null
           }

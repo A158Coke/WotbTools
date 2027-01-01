@@ -3,7 +3,8 @@ import { crc32 } from 'node:zlib'
 import * as THREE from 'three'
 import { expect, it } from 'vitest'
 import { verifyIdleChoice } from './verify-idle-choice.mjs'
-import { verifyIdlePreview } from './browser-fixtures/attachment-idle.js'
+import { verifyAlarmGraph, verifyAlarmVisibility, verifyIdleAlarm } from './verify-idle-alarm.mjs'
+import { checkAlarmSkins, verifyIdlePreview } from './browser-fixtures/attachment-idle.js'
 
 function graph() {
   const nodes = {}
@@ -34,6 +35,118 @@ function graph() {
   add('self', 'SceneInfo', { 'scenarioSceneInfoNode.infoKind': 'GetCurrentEntity' })
   return { nodes, add, wire, literal, fn, event, play, find }
 }
+
+function idleAlarm() {
+  const g = graph()
+  g.event('idle', 'State Activated', { State: g.literal(0) })
+  g.event('alarm', 'Alarm Clock')
+  g.find('first', 'idle', 'self', 'entity')
+  g.play('loop', 'first', 'result')
+  g.nodes.loop.node.defaults.repeats = g.literal(-1)
+  g.wire('idle', 'event', 'loop', 'exec')
+  g.add('wait', 'SetAlarmClock', { defaults: { delay: g.literal(2, 'float32') } })
+  g.wire('wait', 'entity', 'self', 'entity')
+  g.wire('loop', 'exit', 'wait', 'exec')
+  g.add('choice', 'Branch')
+  g.wire('alarm', 'event', 'choice', 'exec')
+  g.wire('choice', 'false', 'wait', 'exec')
+  g.fn('roll', 'Random', { n: g.literal(2) }, 'Random')
+  g.fn('match', '==', { b: g.literal(2) }, 'int64')
+  g.wire('match', 'a', 'roll', 'result')
+  g.wire('choice', 'condition', 'match', 'result')
+  g.fn('switch', 'ActivateState', { state: g.literal(1) })
+  g.wire('switch', 'entity', 'self', 'entity')
+  g.wire('choice', 'true', 'switch', 'exec')
+  g.find('second', 'other', 'self', 'entity')
+  g.play('once', 'second', 'result')
+  g.wire('switch', 'exit', 'once', 'exec')
+  const reset = { 'act.type': 9, 'act.event': 3, 'act.entityName': 'root',
+    'act.delay': 0, 'act.delayVariation': 0, 'act.switchIndex': 0 }
+  const actor = { id: 9, name: 'other', components: { count: 1,
+    '0000': { 'comp.typename': 'ActionComponent', 'ac.actionCount': 1, '0000': reset } } }
+  const owner = { id: 7, name: 'root', components: { count: 2,
+    '0000': { 'comp.typename': 'ScenarioComponent', 'scenario.scriptId': 'control' },
+    '0001': { 'comp.typename': 'StateSwitcherComponent', 'ssc.statesCount': 2,
+      'ssc.state0': 'idle', 'ssc.state1': 'other', 'ssc.activeState': 0 },
+  }, '#hierarchy': [{ id: 8, name: 'idle', components: { count: 0 } }, actor] }
+  const source = { '#hierarchy': [owner], '#sceneComponents': { '0000': { 'ssc.scripts': { control: { nodes: g.nodes } } } } }
+  const proof = { owner: 7, entry: 'idle', draw: { at: 2, owner: 7, ordinal: 0, entry: 'alarm', node: 'roll', n: 2, value: 2 },
+    idle: { state: 0, entity: 8, members: [8] }, branch: { state: 1, entity: 9, members: [9] } }
+  return { source, proof, g, reset }
+}
+
+it('reads the alarm deadline, repeat path and one-shot return from the archive', () => {
+  const x = idleAlarm()
+  expect(verifyAlarmGraph(x.source, x.proof).branch.id).toBe(9)
+  for (const mutate of [
+    t => { t.proof.draw.at = 1 },
+    t => { t.proof.draw.entry = 'idle' },
+    t => { t.proof.draw.value = 0 },
+    t => { t.proof.branch.members = [8] },
+    t => { t.g.nodes.loop.node.defaults.repeats = t.g.literal(1) },
+    t => { t.reset['act.switchIndex'] = 1 },
+    t => { t.reset['act.delayVariation'] = .1 },
+    t => { t.g.nodes.match.connections[0].pinOut = 'invalid'; t.g.nodes.roll.connections[0].pinIn = 'invalid' },
+    t => { t.g.nodes.wait.connections[0].target = 'second' },
+    t => { t.g.wire('choice', 'false', 'switch', 'exec') },
+  ]) {
+    const sample = idleAlarm()
+    mutate(sample)
+    expect(() => verifyAlarmGraph(sample.source, sample.proof)).toThrow()
+  }
+})
+
+it('does not accept a missing proof on a later shared registration', () => {
+  const scene = { nodes: [0] }
+  const doc = { json: { nodes: [{}], scenes: [scene] } }
+  const plain = { state: 'idle', part: {} }
+  expect(verifyIdleAlarm(doc, scene, [plain])).toEqual([])
+  expect(() => verifyIdleAlarm(doc, scene, [plain, { state: 'idle-alternate', part: {} }])).toThrow()
+})
+
+it('only permits the proven role roots to drive timed visibility', () => {
+  const scene = { nodes: [0], extras: {} }
+  const track = { wotbAttachmentVisibility: [[0, true]] }
+  const json = { nodes: [{ children: [1, 2], extras: {} }, { extras: track },
+    { children: [3], extras: track }, { children: [4, 5], extras: {} }, { extras: {} }, { extras: {} }] }
+  const verify = () => verifyAlarmVisibility(json, scene, [1, 2])
+  verify()
+  for (const target of [scene, json.nodes[0], ...json.nodes.slice(3)]) {
+    target.extras.wotbAttachmentVisibility = [[0, false]]
+    expect(verify).toThrow()
+    delete target.extras.wotbAttachmentVisibility
+  }
+  verify()
+})
+
+it('checks every mounted skin before, during and after the alarm in both directions', () => {
+  const scene = new THREE.Scene(), model = new THREE.Group(), root = new THREE.Group()
+  scene.add(model.add(root))
+  model.userData.wotbIdleAlarm = { draw: { at: 2 }, returnAt: 5, idle: { members: [1, 2] }, branch: { members: [3, 4] } }
+  for (const role of ['idle', 'branch']) {
+    const actor = new THREE.Group()
+    actor.userData.wotbIdleAlarmRole = role
+    root.add(actor)
+    for (let i = 0; i < 2; i++) {
+      const mesh = new THREE.SkinnedMesh()
+      mesh.bind(new THREE.Skeleton([new THREE.Bone()]))
+      actor.add(mesh)
+    }
+  }
+  for (const at of [0, 1.99, 2, 3, 4.99, 5, 6, 5, 4.99, 3, 2, 1.99, 0]) {
+    const active = Number(at >= 2 && at < 5)
+    root.children.forEach((child, i) => { child.visible = i === active })
+    const verify = () => checkAlarmSkins(model, scene, at, 'test')
+    expect(verify()).toBe(2)
+    const mesh = root.children[active].children[1]
+    mesh.visible = false
+    expect(verify).toThrow(/hidden mesh/)
+    mesh.visible = true
+    root.visible = false
+    expect(verify).toThrow(/hidden role/)
+    root.visible = true
+  }
+})
 
 function scripts() {
   const root = graph(), idle = graph()

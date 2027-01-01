@@ -10,6 +10,31 @@ function visible(node, scene) {
   return false
 }
 
+// Check the mounted hierarchy, not just the visibility declared by the two
+// switches. A child can be invisible even when its actor and joints are live.
+export function checkAlarmSkins(model, scene, at, label) {
+  const plan = model.userData.wotbIdleAlarm
+  if (!plan) return 0
+  const role = at >= plan.draw.at && at < plan.returnAt ? 'branch' : 'idle'
+  const expected = model.children[0].children.find(n => n.userData.wotbIdleAlarmRole === role)
+  requireMatch(expected && visible(expected, scene), { label, at, role, error: 'hidden role' })
+  const wanted = new Set(), skins = new Set()
+  expected.traverse(node => {
+    if (!node.isSkinnedMesh) return
+    wanted.add(node)
+    skins.add(node.skeleton)
+  })
+  requireMatch(skins.size === plan[role].members.length, { label, at, role, error: 'missing skins' })
+  model.traverseVisible(node => {
+    if (!node.isSkinnedMesh) return
+    const materials = Array.isArray(node.material) ? node.material : [node.material]
+    requireMatch(wanted.delete(node) && materials.some(m => m.visible && m.opacity > 0),
+      { label, at, role, error: 'unexpected or transparent mesh' })
+  })
+  requireMatch(!wanted.size, { label, at, role, error: 'hidden mesh' })
+  return skins.size
+}
+
 // Resolve bones through each rendered skin. The same joint UID can occur
 // under all three actors, and a global search by display name is ambiguous.
 function mountedRoles(view, sample, label) {
