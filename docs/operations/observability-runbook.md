@@ -22,6 +22,29 @@ docker compose -p deploy -f docker-compose.yml logs --tail=100 alloy-tx business
 
 Prometheus 必须有七个 UP job：wotb-backend（WireGuard `10.20.0.1:8088`）、ai-service、node-exporter、prometheus、loki、grafana、dev-metrics（工程 exporter `dev-metrics-exporter:9108`）。Node-exporter 只覆盖 Yecao；其他宿主资源视图使用既有 Komodo。Keycloak 没有 Prometheus job，也没有独立的管理端点契约；使用 OIDC discovery 与日志。
 
+## Business API 指标压缩
+
+独立管理端口 8088 上的 `/actuator/prometheus` 支持 `text/plain` 和 `application/openmetrics-text`。容器对这两种类型使用 2 KiB 默认压缩门槛。客户端接受 gzip 时检查 `Content-Encoding: gzip` 和 `Vary: Accept-Encoding`，请求 identity 或禁止 gzip 时仍可读取明文。8087 业务端口与管理 JSON 不在此设置范围内。
+
+从 Yecao 经 WireGuard 检查同一格式的请求。下面只输出长度和协商状态，指标正文留在内存中。
+
+```bash
+python3 - <<'PY'
+import gzip
+from urllib.request import Request, urlopen
+
+for encoding in ("gzip", "identity"):
+    headers = {"Accept": "application/openmetrics-text", "Accept-Encoding": encoding}
+    with urlopen(Request("http://10.20.0.1:8088/actuator/prometheus", headers=headers), timeout=10) as response:
+        data = response.read()
+        actual = response.headers.get("Content-Encoding", "identity")
+        plain = gzip.decompress(data) if actual == "gzip" else data
+        print(encoding, actual, len(data), len(plain), plain.rstrip().endswith(b"# EOF"))
+PY
+```
+
+发布后核对 `up`、`scrape_duration_seconds` 和 `scrape_samples_scraped`（均限制 `job="wotb-backend"`）。分别统计发布切换期和稳定期，对比相同时间段的失败率、10 秒超时数与成功抓取的 p50、p95、p99。应用重启后已出现的标签组合会减少，应同时比较相近的样本量，并在 24～48 小时后复核。回滚按原业务镜像发布流程执行，告警规则和抓取配置保持不变。
+
 ## 活动或功能数据缺失
 
 1. 确认客户端包含新的 telemetry producer；旧的 Web bundle/APK 无法发出这些事件。
