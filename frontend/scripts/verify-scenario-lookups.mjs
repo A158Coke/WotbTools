@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 // Rebuild the search from SC2. Neither the root nor the number of matches
 // supplied by the offline compiler may decide which entities are searched.
-function indexScene(scene) {
+export function indexScene(scene) {
   const entities = new Map(), parents = new Map()
   const queue = [scene]
   for (const parent of queue) {
