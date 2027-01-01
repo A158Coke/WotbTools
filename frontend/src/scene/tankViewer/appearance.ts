@@ -13,7 +13,7 @@ export type CamoChoice = CosmeticChoice & {
   } }>
 }
 export const ATTACHMENT_STATES = [
-  'garage', 'battle', 'battle-rest', 'idle', 'alarm-clock', 'kill', 'ammo-bay', 'ram', 'destroyed', 'destroyed-idle',
+  'garage', 'battle', 'battle-rest', 'idle', 'idle-alternate', 'alarm-clock', 'kill', 'ammo-bay', 'ram', 'destroyed', 'destroyed-idle',
   'hit', 'no-penetration', 'ricochet', 'damaged', 'shoot', 'reload',
   'left-track', 'right-track', 'consumable',
   'no-league', 'bronze', 'silver', 'gold', 'platinum', 'diamond',
@@ -21,6 +21,7 @@ export const ATTACHMENT_STATES = [
 export type AttachmentState = typeof ATTACHMENT_STATES[number]
 export type AttachmentPart = {
   file: string
+  source?: string
   variants?: string[]
   variantScenes?: number[]
   states?: Partial<Record<AttachmentState, ({ file: string } | { scene: number }) & { partial?: boolean; speedPreview?: true; idlePreview?: true }>>
@@ -30,11 +31,26 @@ export type AttachmentPart = {
   partial?: boolean
 }
 
+export function hasIdleAlarm(part: AttachmentPart, sceneCount = Infinity) {
+  const states = part.states, timed = states?.['idle-alternate']
+  if (!states || !timed || typeof timed !== 'object' || !('scene' in timed) || timed.partial !== true || part.hangarOnly
+    || timed.idlePreview !== undefined || timed.speedPreview !== undefined) return false
+  const indices = new Set<number>()
+  for (const row of [states.idle, states['alarm-clock'], timed]) {
+    if (!row || typeof row !== 'object' || !('scene' in row) || 'file' in row || !isScene(row.scene)
+      || row.scene >= sceneCount || indices.has(row.scene)) return false
+    indices.add(row.scene)
+  }
+  return !Object.entries(states).some(([key, row]) => key !== 'idle-alternate' && row && typeof row === 'object' && 'scene' in row && row.scene === timed.scene)
+}
+
 export function attachmentPreviewStates(parts: AttachmentPart[]): AttachmentState[] {
   const stateful = parts.filter(part => part.states)
-  return stateful.length
-    ? ATTACHMENT_STATES.filter(state => state !== 'destroyed-idle' && stateful.every(part => !!part.states?.[state]))
-    : []
+  if (!stateful.length) return []
+  return ATTACHMENT_STATES.filter(state => {
+    if (state === 'idle-alternate') return stateful.every(part => hasIdleAlarm(part))
+    return state !== 'destroyed-idle' && stateful.every(part => !!part.states?.[state])
+  })
 }
 // A stateful legendary preset exports every state as a scene of one shared GLB
 // (`preview.states[state].scene`); the states map is the selectable set.
@@ -42,14 +58,14 @@ export function camouflagePreviewStates(
   preset: NonNullable<CamoChoice['presets']>[string] | undefined,
 ): AttachmentState[] {
   const states = preset?.preview.states
-  return states ? ATTACHMENT_STATES.filter(state => state !== 'battle-rest' && !!states[state]
+  return states ? ATTACHMENT_STATES.filter(state => state !== 'battle-rest' && state !== 'idle-alternate' && !!states[state]
     && (state !== 'destroyed-idle' || (states.destroyed && states[state]?.partial === true
       && states.destroyed.scene !== states[state]?.scene))) : []
 }
 export function selectAppearancePreviewState(states: AttachmentState[], hasGarage: boolean, chosen?: AttachmentState) {
   const preferred = hasGarage ? 'garage' : 'battle'
   if (chosen && states.includes(chosen)) return chosen
-  return states.includes(preferred) ? preferred : states.find(state => state !== 'battle-rest' && state !== 'destroyed-idle')
+  return states.includes(preferred) ? preferred : states.find(state => state !== 'battle-rest' && state !== 'destroyed-idle' && state !== 'idle-alternate')
 }
 export type AttachmentChoice = CosmeticChoice & {
   placements: Record<string, { error?: string; partial?: boolean; parts: AttachmentPart[] }>
@@ -118,7 +134,7 @@ export function attachmentPartial(parts: AttachmentPart[], state: AttachmentStat
 }
 
 export function attachmentInGarage(state: AttachmentState | undefined, hasGarage: boolean) {
-  return state === 'garage' || (hasGarage && (state === undefined || state === 'idle' || state === 'alarm-clock'))
+  return state === 'garage' || (hasGarage && (state === undefined || state === 'idle' || state === 'idle-alternate' || state === 'alarm-clock'))
 }
 
 const isScene = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0

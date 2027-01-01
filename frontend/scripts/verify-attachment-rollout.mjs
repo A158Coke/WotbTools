@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { verifyPaintBindings } from './verify-paint-bindings.mjs'
+import { verifyIdleAlarm } from './verify-idle-alarm.mjs'
 import { verifyRestPreview } from './verify-rest-preview.mjs'
 import { verifyIdleChoice } from './verify-idle-choice.mjs'
 import { verifyPreviewDelays } from './verify-preview-delays.mjs'
@@ -130,6 +131,7 @@ async function inspectPackage(files, readFile) {
         verifyPreviewDelays(json, selected, registrations, readFile)
         const idlePreview = verifyIdleChoice(doc, selected, registrations, readFile)
         const restPreview = verifyRestPreview(doc, selected, registrations, readFile)
+        const alarmPoses = verifyIdleAlarm(doc, selected, registrations, readFile)
         await verifyRateRegistrations(registrations, selected.extras, json, doc.resources, sparse.get(selected))
         recordSupport(verified, selected.extras?.wotbPreviewSupport, part, state, file, scene ?? json.scene ?? 0)
         for (const action of verifyIgnoredActions(selected.extras?.wotbPreviewSupport, readFile)) {
@@ -143,7 +145,7 @@ async function inspectPackage(files, readFile) {
           verified.particleTargets.push({ file, scene, resolution })
         }
         samples.push({ file, scene, part, state, idlePreview, restPreview, clips: selected.extras?.wotbPreviewAnimations,
-          motionPoses: motionPoseSamples(doc, selected) })
+          motionPoses: [...(motionPoseSamples(doc, selected) ?? []), ...alarmPoses] })
       }
       verified.bytes += bytes.length
       addBindingProof(verified, result)

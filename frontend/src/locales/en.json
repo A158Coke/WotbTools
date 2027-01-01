@@ -2502,6 +2502,7 @@
     "appearance_state_battle": "Battle idle",
     "appearance_state_battle-rest": "Battle intro (stationary, turret and gun at zero)",
     "appearance_state_idle": "Idle",
+    "appearance_state_idle-alternate": "Idle, then ambient action (timed demo)",
     "appearance_state_alarm-clock": "Ambient action",
     "appearance_state_kill": "Enemy destroyed",
     "appearance_state_ammo-bay": "Ammo rack destroyed",

@@ -3,6 +3,7 @@ import { crc32 } from 'node:zlib'
 import * as THREE from 'three'
 import { expect, it } from 'vitest'
 import { verifyIdleChoice } from './verify-idle-choice.mjs'
+import { verifyAlarmGraph, verifyIdleAlarm } from './verify-idle-alarm.mjs'
 import { verifyIdlePreview } from './browser-fixtures/attachment-idle.js'
 
 function graph() {
@@ -34,6 +35,74 @@ function graph() {
   add('self', 'SceneInfo', { 'scenarioSceneInfoNode.infoKind': 'GetCurrentEntity' })
   return { nodes, add, wire, literal, fn, event, play, find }
 }
+
+function idleAlarm() {
+  const g = graph()
+  g.event('idle', 'State Activated', { State: g.literal(0) })
+  g.event('alarm', 'Alarm Clock')
+  g.find('first', 'idle', 'self', 'entity')
+  g.play('loop', 'first', 'result')
+  g.nodes.loop.node.defaults.repeats = g.literal(-1)
+  g.wire('idle', 'event', 'loop', 'exec')
+  g.add('wait', 'SetAlarmClock', { defaults: { delay: g.literal(2, 'float32') } })
+  g.wire('wait', 'entity', 'self', 'entity')
+  g.wire('loop', 'exit', 'wait', 'exec')
+  g.add('choice', 'Branch')
+  g.wire('alarm', 'event', 'choice', 'exec')
+  g.wire('choice', 'false', 'wait', 'exec')
+  g.fn('roll', 'Random', { n: g.literal(2) }, 'Random')
+  g.fn('match', '==', { b: g.literal(2) }, 'int64')
+  g.wire('match', 'a', 'roll', 'result')
+  g.wire('choice', 'condition', 'match', 'result')
+  g.fn('switch', 'ActivateState', { state: g.literal(1) })
+  g.wire('switch', 'entity', 'self', 'entity')
+  g.wire('choice', 'true', 'switch', 'exec')
+  g.find('second', 'other', 'self', 'entity')
+  g.play('once', 'second', 'result')
+  g.wire('switch', 'exit', 'once', 'exec')
+  const reset = { 'act.type': 9, 'act.event': 3, 'act.entityName': 'root',
+    'act.delay': 0, 'act.delayVariation': 0, 'act.switchIndex': 0 }
+  const actor = { id: 9, name: 'other', components: { count: 1,
+    '0000': { 'comp.typename': 'ActionComponent', 'ac.actionCount': 1, '0000': reset } } }
+  const owner = { id: 7, name: 'root', components: { count: 2,
+    '0000': { 'comp.typename': 'ScenarioComponent', 'scenario.scriptId': 'control' },
+    '0001': { 'comp.typename': 'StateSwitcherComponent', 'ssc.statesCount': 2,
+      'ssc.state0': 'idle', 'ssc.state1': 'other', 'ssc.activeState': 0 },
+  }, '#hierarchy': [{ id: 8, name: 'idle', components: { count: 0 } }, actor] }
+  const source = { '#hierarchy': [owner], '#sceneComponents': { '0000': { 'ssc.scripts': { control: { nodes: g.nodes } } } } }
+  const proof = { owner: 7, entry: 'idle', draw: { at: 2, owner: 7, ordinal: 0, entry: 'alarm', node: 'roll', n: 2, value: 2 },
+    idle: { state: 0, entity: 8, members: [8] }, branch: { state: 1, entity: 9, members: [9] } }
+  return { source, proof, g, reset }
+}
+
+it('reads the alarm deadline, repeat path and one-shot return from the archive', () => {
+  const x = idleAlarm()
+  expect(verifyAlarmGraph(x.source, x.proof).branch.id).toBe(9)
+  for (const mutate of [
+    t => { t.proof.draw.at = 1 },
+    t => { t.proof.draw.entry = 'idle' },
+    t => { t.proof.draw.value = 0 },
+    t => { t.proof.branch.members = [8] },
+    t => { t.g.nodes.loop.node.defaults.repeats = t.g.literal(1) },
+    t => { t.reset['act.switchIndex'] = 1 },
+    t => { t.reset['act.delayVariation'] = .1 },
+    t => { t.g.nodes.match.connections[0].pinOut = 'invalid'; t.g.nodes.roll.connections[0].pinIn = 'invalid' },
+    t => { t.g.nodes.wait.connections[0].target = 'second' },
+    t => { t.g.wire('choice', 'false', 'switch', 'exec') },
+  ]) {
+    const sample = idleAlarm()
+    mutate(sample)
+    expect(() => verifyAlarmGraph(sample.source, sample.proof)).toThrow()
+  }
+})
+
+it('does not accept a missing proof on a later shared registration', () => {
+  const scene = { nodes: [0] }
+  const doc = { json: { nodes: [{}], scenes: [scene] } }
+  const plain = { state: 'idle', part: {} }
+  expect(verifyIdleAlarm(doc, scene, [plain])).toEqual([])
+  expect(() => verifyIdleAlarm(doc, scene, [plain, { state: 'idle-alternate', part: {} }])).toThrow()
+})
 
 function scripts() {
   const root = graph(), idle = graph()

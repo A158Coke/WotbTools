@@ -23,7 +23,7 @@ function actions(actor) {
   return Array.from({ length: n }, (_, i) => table[String(i).padStart(4, '0')])
 }
 
-function switchChild(actor, state) {
+export function switchChild(actor, state) {
   const sw = component(actor, 'StateSwitcherComponent')
   const count = sw['ssc.statesCount']
   assert(Number.isSafeInteger(state) && state >= 0 && state < count && count === actor['#hierarchy'].length)

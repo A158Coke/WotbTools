@@ -168,6 +168,9 @@ describe('armor appearance picker', () => {
         destroyed: { scene: 3 },
       },
     })
+    const timed = { ...part(undefined), states: { ...part(undefined).states,
+      idle: { scene: 4 }, 'alarm-clock': { scene: 5 }, 'idle-alternate': { scene: 6, partial: true },
+    } }
     const item = (key: string, ...parts: ReturnType<typeof part>[]) => ({
       key, names: {}, placements: { 1: { parts }, 2: { parts } },
     })
@@ -175,6 +178,7 @@ describe('armor appearance picker', () => {
       '/camouflage/index.json': { schema: 1, profile: 'runtime', items: [] },
       '/attachments/index.json': { schema: 1, items: [
         item('active', part(undefined), part(true)), item('alternate', part(true)),
+        item('timed', timed, timed),
         item('legacy', part(undefined)), item('invalid', part('true')), item('inactive', part(undefined), part(true, true)),
       ] },
       '/garage/index.json': { schema: 1, scenes: [{ id: 'room', names: {}, file: 'room.glb' }] },
@@ -185,6 +189,7 @@ describe('armor appearance picker', () => {
     const i18n = createI18n({ legacy: false, locale: 'en', missingWarn: false, fallbackWarn: false,
       messages: { en: { armor: {
         appearance_preview_speed_unset: 'Not specified', appearance_preview_idle_end: 'After idle',
+        'appearance_state_idle-alternate': 'Timed idle',
         appearance_preview_idle_unset: 'No simulation', appearance_preview_idle_repeat: 'Repeat idle',
         appearance_preview_idle_alternate: 'Play alternate animation',
       },
@@ -201,6 +206,29 @@ describe('armor appearance picker', () => {
     const last = () => apply.mock.calls.at(-1)![0]
     return { wrapper, choose, state, last, fetchJson, apply }
   }
+
+  it('offers timed idle only for a shared explicit selection and clears it for older attachments', async () => {
+    const { wrapper, choose, state, last, fetchJson } = mountPreviewControls('idlePreview')
+    try {
+      await flushPromises()
+      await choose('timed')
+      expect(last().attachmentState).toBe('battle')
+      expect(wrapper.get(state).text()).toContain('Timed idle')
+      await wrapper.get(state).setValue('idle-alternate')
+      expect(last().attachmentState).toBe('idle-alternate')
+      expect(last()).not.toHaveProperty('attachmentIdleChoice')
+      expect(wrapper.find('[data-testid="armor-attachment-preview-idle"]').exists()).toBe(false)
+      await wrapper.get(state).setValue('alarm-clock')
+      expect(last().attachmentState).toBe('alarm-clock')
+      await wrapper.get(state).setValue('idle-alternate')
+      await choose('legacy')
+      expect(wrapper.get(state).text()).not.toContain('Timed idle')
+      expect(last().attachmentState).toBe('battle')
+    } finally {
+      wrapper.unmount()
+      fetchJson.mockRestore()
+    }
+  })
 
   it('only replays an explicitly selected preview speed for an active, supported state', async () => {
     const { wrapper, choose, state, last, fetchJson } = mountPreviewControls('speedPreview')

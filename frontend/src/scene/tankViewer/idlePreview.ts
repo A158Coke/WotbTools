@@ -11,17 +11,27 @@ export type IdlePlan = {
 
 const roles = ['opening', 'idle', 'branch'] as const
 
-function ownsTracks(root: Object3D, node: Object3D, clip: AnimationClip) {
-  const joints = new Set<object>()
+export function ownsTracks(root: Object3D, node: Object3D, clip: AnimationClip, expectedSkins?: number) {
+  const joints = new Map<object, object>(), waiting = new Set<object>()
+  const local = expectedSkins === undefined ? null : new Set<object>()
   node.traverse(child => {
+    local?.add(child)
     const mesh = child as SkinnedMesh
-    if (mesh.isSkinnedMesh) for (const bone of mesh.skeleton.bones) joints.add(bone)
+    if (!mesh.isSkinnedMesh) return
+    waiting.add(mesh.skeleton)
+    for (const bone of mesh.skeleton?.bones ?? []) joints.set(bone, mesh.skeleton)
   })
-  return clip.tracks.length > 0 && clip.tracks.every(track => {
+  if (expectedSkins !== undefined && waiting.size !== expectedSkins) return false
+  if (!clip.tracks.length) return false
+  for (const track of clip.tracks) {
     const name = PropertyBinding.parseTrackName(track.name).nodeName
     const bone = PropertyBinding.findNode(root, name)
-    return bone && joints.has(bone)
-  })
+    const skin = bone && joints.get(bone)
+    if (!skin) return false
+    if (local && !local.has(bone)) return false
+    waiting.delete(skin)
+  }
+  return expectedSkins === undefined || waiting.size === 0
 }
 
 function singleStart(cues: MotionCue[] | undefined, at: number, repeats: number) {

@@ -2502,6 +2502,7 @@
     "appearance_state_battle": "战斗待机",
     "appearance_state_battle-rest": "战斗入场（停车、炮塔与炮管归零）",
     "appearance_state_idle": "待机",
+    "appearance_state_idle-alternate": "待机后巡视（定时演示）",
     "appearance_state_alarm-clock": "巡视动作",
     "appearance_state_kill": "击毁敌车",
     "appearance_state_ammo-bay": "击毁弹药架",
