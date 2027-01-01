@@ -121,7 +121,7 @@ Prometheus 每 15 秒评估 `wotb-production-anomalies`。当两个预期业务 
 | WotbBackendHighLatency | p95 >2 秒，同口径至少 20 次请求，持续 5 分钟 | 核对 histogram bucket。缺失或覆盖不足时，p95 无法判断。 |
 | WotbAiQueuePressure | 同一抓取目标队列深度与工作中任务数均 >0，持续 5 分钟 | 代表积压持续存在。排查 worker 完成速率与依赖延迟。 |
 
-**受管任务。** 从经审查的 Git 提交装载 `deploy/observability/production-health/`。在 DSH 内部任务登记该提交、官方 MCP 版本及安装摘要，任务入口是固定的 Linux 命令。运行时使用 Python 3.11 或更高版本，工作目录和程序由维护者管理，运行账号只写自己的状态目录与内部报告目的地。用一个私有定时器每 5 分钟运行一次，单实例，60 秒超时，错过的轮次直接跳过。标准输出是一条 JSON，非零退出或超时应报告调查不可用。报告保存期限沿用已有内部目的地的短期策略。
+**受管任务。** 从经审查的 Git 提交装载 `deploy/observability/production-health/`。在 DSH 内部任务登记该提交、官方 MCP 版本及安装摘要，任务入口是固定的 Linux 命令。运行时使用 Python 3.11 或更高版本，工作目录和程序由维护者管理，运行账号只写自己的状态目录与内部报告目的地。用一个私有定时器每 5 分钟运行一次，单实例，采集与调查保留 60 秒上限，只有可选模型步骤拥有额外时间。整轮程序上限 245 秒，systemd 在 250 秒超时，错过的轮次直接跳过。标准输出是一条 JSON，非零退出或超时应报告调查不可用。报告保存期限沿用已有内部目的地的短期策略。
 
 ```sh
 python3 investigate.py --state-dir /var/lib/wotb-health/state
@@ -134,9 +134,9 @@ python3 investigate.py --state-dir /var/lib/wotb-health/state
 3. 将 `wotb-health.service` 和 `wotb-health.timer` 安装到 `/etc/systemd/system/`，`journald@wotb-health.conf` 安装到 `/etc/systemd/`。执行 `systemd-analyze verify /etc/systemd/system/wotb-health.{service,timer}` 和 `systemctl daemon-reload`。任务使用动态用户和独立的私有状态子目录，拒绝直接访问 Docker socket、回环及私网数据源，DNS 例外为 127.0.0.53。验证网络限制生效后，先执行 `systemctl start wotb-health.service` 并核对报告。
 4. 完成下文演练后执行 `systemctl enable --now wotb-health.timer`。用 `systemctl list-timers wotb-health.timer` 查下一轮，用 `journalctl --namespace=wotb-health -u wotb-health.service -o cat` 查内部报告。日志按天轮转，保留目标为 7 天、32 MiB，禁用 syslog 转发。启动失败另查系统日志。停用时执行 `systemctl disable --now wotb-health.timer` 并停止在途服务。
 
-**模型判断。** 仅当配置 `WOTB_HEALTH_OPENAI_KEY_FILE` 且本轮有新调查时，将最多三个告警合并为一次 [OpenAI Responses 结构化输出](https://developers.openai.com/api/docs/guides/structured-outputs) 请求。仅传固定告警字段、窗口、阈值、数值、普通事件分类计数、版本核验状态计数及缺口。排队信号先按同一抓取目标配对等待数和执行数，再移除目标标识。缺失、重复或目标集合不一致时不发送该组数值。实测未见同一目标同时满足两个条件时也标记证据缺口。原始日志、主机标识、revision 和 digest 留在内部。固定模型 `gpt-4.1-mini-2025-04-14`，关闭工具和响应存储，禁止重定向与重试。模型不能触发查询或修复。
+**模型判断。** 仅当配置 `WOTB_HEALTH_OPENAI_KEY_FILE` 且本轮有新调查时，将最多三个告警合并为一次 [OpenAI Responses 结构化输出](https://developers.openai.com/api/docs/guides/structured-outputs) 请求。仅传固定告警字段、窗口、阈值、数值、普通事件分类计数、版本核验状态计数及缺口。排队信号先按同一抓取目标配对等待数和执行数，再移除目标标识。缺失、重复或目标集合不一致时不发送该组数值。实测未见同一目标同时满足两个条件时也标记证据缺口。原始日志、主机标识、revision 和 digest 留在内部。使用 [GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol)（`gpt-6.2-sol`）。当本轮实际选中的调查里包含 `critical` 告警时，整个批次设置 `reasoning.effort=max`，其余批次使用 `xhigh`。未知、冷却和延后处理的告警不参与分档。关闭工具和响应存储，禁止重定向、重试和自动切换到其他模型。模型不能触发查询或修复。
 
-每轮请求体上限 8192 字节，最多 1200 个输出 token，子进程限时 15 秒，剩余时间不足 17 秒时跳过。持锁在发送前记账，同一状态目录滚动 24 小时最多 12 次尝试，失败也计入。不要清空 `model-attempts.json` 重置配额。项目级费用预算由 OpenAI 项目管理员另行管理。报告的 `model.status` 记录耗尽、拒绝、超时或响应异常，成功时附输入与输出 token 数。各项 `model_analysis` 是供人工核对的建议，有证据缺口时仅接受低置信度。模型失败保留确定性报告和冷却状态，不把建议作为执行指令。
+每轮请求体上限 8192 字节，最多 25,000 个输出 token（含推理），子进程限时 180 秒，剩余时间不足 182 秒时跳过。持锁在发送前记账，同一状态目录滚动 24 小时最多 12 次尝试，失败也计入。不要清空 `model-attempts.json` 重置配额。项目级费用预算由 OpenAI 项目管理员另行管理。报告的 `model.name` 和 `model.effort` 标明目标模型与推理档位，`model.status` 标记预算耗尽、拒绝、超时或响应异常。仅接受同一模型和档位的完整结构化响应，跳过推理项，不记录推理内容。成功时附输入与输出 token 数，API 提供的 `reasoning_tokens` 已包含在输出中，不要重复计费。各项 `model_analysis` 是供人工核对的建议，有证据缺口时仅接受低置信度。模型失败保留确定性报告和冷却状态，不把建议作为执行指令。
 
 Linux x86-64 运行环境使用官方 v2.4.0 的 `mcp-grafana_Linux_x86_64.tar.gz`，归档 SHA-256 为 `6758ec29de0c300f662a4c74682048e7ab34722515296095928dd0d9c9bfc01f`。先校验归档，再由维护者解压并设置只读安装路径。每次启动调查都核对可执行文件摘要、协议版本和实际工具清单。[官方发行包](https://github.com/grafana/mcp-grafana/releases/tag/v2.4.0)
 
@@ -156,7 +156,7 @@ Linux x86-64 运行环境使用官方 v2.4.0 的 `mcp-grafana_Linux_x86_64.tar.g
 
 **安装与排查。** 从同版 `deploy/observability/production-health/` 将 `publish_reports.py` 放入已有的 `/opt/wotb-health/`，复用 `health_contract.py`。将 `wotb-health-report.service`、`wotb-health-report.timer` 装入 `/etc/systemd/system/`。摘要服务通过只读挂载读取独立日志，隐藏其他系统日志和凭据，不改调查服务的网络边界。若本机 Docker DNAT 需要，核对 Loki 端口与容器地址，仅在 `wotb-health-report.service.d/loki.conf` 的 `[Service]` 下补充对应的单个 `IPAddressAllow=<Loki IPv4>/32`。重建 Loki 后重新核验地址。禁止放行整个容器网段。
 
-执行 `systemctl daemon-reload`、`systemctl start wotb-health-report.service`，确认实际写入和数据源可读后执行 `systemctl enable --now wotb-health-report.timer`。每轮巡检后约 75 秒同步一次，首次读取近 7 天内仍留存的巡检记录。按时间顺序补传，每批跨度小于 30 分钟且不超过 64 条。每批仅在 Loki 返回 204 后持久化推进 `/var/lib/wotb-health-report/last-us`。收到确认并保存进度后才发送下一批。重试保留原时间戳，避免跨小时重发超出 Loki 乱序窗口。不要手动清空进度文件。超过 10 分钟未更新时，分别检查两个定时器、`journalctl -u wotb-health-report.service`、Loki 就绪与网络地址。停用该同步单元不影响原调查任务。回退看板时移除新增声明，走正常 OpenTofu 发布，不删除日志或监控卷。
+执行 `systemctl daemon-reload`、`systemctl start wotb-health-report.service`，确认实际写入和数据源可读后执行 `systemctl enable --now wotb-health-report.timer`。每 5 分钟同步一次，计划触发时间比巡检启动晚约 75 秒。推理尚未完成的报告会在写入日志后的下一周期补齐，首次读取近 7 天内仍留存的巡检记录。按时间顺序补传，每批跨度小于 30 分钟且不超过 64 条。每批仅在 Loki 返回 204 后持久化推进 `/var/lib/wotb-health-report/last-us`。收到确认并保存进度后才发送下一批。重试保留原时间戳，避免跨小时重发超出 Loki 乱序窗口。不要手动清空进度文件。超过 10 分钟未更新时，分别检查两个定时器、`journalctl -u wotb-health-report.service`、Loki 就绪与网络地址。停用该同步单元不影响原调查任务。回退看板时移除新增声明，走正常 OpenTofu 发布，不删除日志或监控卷。
 
 **演练与灰度。** 在隔离 Linux 主机运行 `bash deploy/test-production-health.sh`，检查双哨兵和两轮触发、持续、恢复的调用轨迹。CI 中的部署身份测试独立核对运行镜像与管理指标。首次启用前由 DSH owner 在保留窗口内回放候选规则，记录同口径分母、触发时段和误报，在受控端比对当前服务实例与报告。保留 UTC、规则与任务提交、MCP 版本及脱敏结果。确认同一调查身份能看到普通哨兵且看不到独立控制身份已确认存在的安全哨兵。确认后开启调度；公开回执只放脱敏汇总。生产 DSH 的实际绑定、灰度日期和运行证据由该环境 owner 登记。
 

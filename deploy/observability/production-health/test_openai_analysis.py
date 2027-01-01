@@ -13,13 +13,15 @@ from investigate import enrich, run_round
 from test_investigate import Bridge, NOW, firing, sample
 
 
-def response(**changes):
+def response(*, effort="xhigh", **changes):
     analysis = dict(confidence="low", conclusion="排队", reason="样本有限", recommendation="检查等待时间")
     analysis.update(changes)
     block = dict(type="output_text", text=json.dumps({"alert_0": analysis}))
     message = dict(type="message", role="assistant", content=[block])
-    return json.dumps(dict(model=ai.MODEL, status="completed", output=[message],
-                           usage=dict(input_tokens=320, output_tokens=100))).encode()
+    return json.dumps(dict(model=ai.MODEL, status="completed", reasoning={"effort": effort},
+                           output=[{"type": "reasoning", "id": "opaque"}, {"type": "reasoning"}, message],
+                           usage=dict(input_tokens=320, output_tokens=100,
+                                      output_tokens_details={"reasoning_tokens": 60}))).encode()
 
 
 class ModelTest(unittest.TestCase):
@@ -39,7 +41,7 @@ class ModelTest(unittest.TestCase):
         self.addCleanup(child.stop)
         self.run.return_value = subprocess.CompletedProcess([], 0, response())
 
-    def tick(self, seconds=60):
+    def tick(self, seconds=ai.TIMEOUT + 5):
         report, self.state = run_round(self.bridge, self.state, NOW, time.monotonic() + 60)
         enrich(report, self.directory, time.monotonic() + seconds)
         return report
@@ -51,6 +53,12 @@ class ModelTest(unittest.TestCase):
         request = self.run.call_args.kwargs
         self.assertEqual(request["env"], {})
         body = json.loads(request["input"])
+        self.assertEqual(body["model"], "gpt-6.2-sol")
+        self.assertEqual(body["reasoning"], {"effort": "xhigh"})
+        self.assertEqual(body["max_output_tokens"], 25_000)
+        self.assertEqual(report["model"]["effort"], "xhigh")
+        self.assertEqual(report["model"]["reasoning_tokens"], 60)
+        self.assertNotIn("opaque", json.dumps(report))
         self.assertFalse(body["store"])
         self.assertEqual(body["tools"], [])
         self.assertTrue(body["text"]["format"]["strict"])
@@ -164,13 +172,16 @@ class ModelTest(unittest.TestCase):
             item["alert"]["new_field"] = "private text"
             item["ordinary_events"][0]["message"] = "private text"
         self.assertNotIn(b"private text", ai.request_body(items))
-        reply = json.loads(response())
-        block = reply["output"][0]["content"][0]
+        items[1]["alert"]["severity"] = "critical"
+        reply = json.loads(response(effort="max"))
+        block = reply["output"][-1]["content"][0]
         results = json.loads(block["text"])
         results["alert_1"] = dict(results["alert_0"], conclusion="第二项")
         block["text"] = json.dumps(results)
         self.run.return_value.stdout = json.dumps(reply).encode()
-        enrich(report, self.directory, time.monotonic() + 60)
+        enrich(report, self.directory, time.monotonic() + ai.TIMEOUT + 5)
+        self.assertEqual(json.loads(self.run.call_args.kwargs["input"])["reasoning"]["effort"], "max")
+        self.assertEqual(report["model"]["effort"], "max")
         self.assertEqual([i["model_analysis"]["conclusion"] for i in items], ["排队", "第二项"])
         self.run.assert_called_once()
 
@@ -215,3 +226,43 @@ class ModelTest(unittest.TestCase):
                 self.assertEqual(schema["properties"]["confidence"]["enum"], ["low"])
                 with self.assertRaises(ValueError):
                     ai.parse(response(confidence="medium"), [item])
+
+    def test_critical_only_max_and_no_fallback_to_another_model(self):
+        self.bridge.alerts = [firing("WotbTargetDown", "wotb-backend", "critical")]
+        self.run.return_value.stdout = response(effort="max")
+        report = self.tick()
+        self.assertEqual(report["model"]["status"], "completed")
+        self.assertEqual(report["model"]["effort"], "max")
+        self.assertEqual(self.run.call_args.kwargs["timeout"], ai.TIMEOUT)
+        self.run.assert_called_once()
+
+    def test_incomplete_or_unexpected_output_preserves_deterministic_report(self):
+        good = json.loads(response())
+        for invalid in (
+                {"status": "incomplete"}, {"model": "gpt-4.1-mini"}, {"reasoning": {"effort": "high"}},
+                {"reasoning": None}, {"output": [{"type": "reasoning"}]},
+                {"output": [{"type": "function_call"}, *good["output"]]},
+                {"output": good["output"] * 2}, {"output": [None]},
+                {"usage": {"input_tokens": 2, "output_tokens": 25_001}},
+                {"usage": {"input_tokens": 2, "output_tokens": 1,
+                           "output_tokens_details": {"reasoning_tokens": 2}}}):
+            with self.subTest(field=list(invalid)):
+                self.state.clear()
+                self.run.return_value.stdout = json.dumps({**good, **invalid}).encode()
+                report = self.tick()
+                self.assertEqual(report["model"]["status"], "response")
+                self.assertNotIn("model_analysis", report["investigations"][0])
+                self.assertTrue(report["investigations"][0]["recommendation"])
+        self.assertEqual(self.run.call_count, 10)
+
+    def test_reasoning_budget_fits_one_timer_interval(self):
+        from investigate import COLLECTION_SECONDS, ROUND_SECONDS
+        unit = Path(__file__).with_name("wotb-health.service").read_text()
+        timeout = int(next(line.split("=")[1] for line in unit.splitlines()
+                           if line.startswith("TimeoutStartSec=")))
+        self.assertEqual(COLLECTION_SECONDS, 60)
+        self.assertEqual(ai.TIMEOUT, 180)
+        self.assertEqual(ai.MAX_ATTEMPTS, 12)
+        self.assertGreaterEqual(ROUND_SECONDS, COLLECTION_SECONDS + ai.TIMEOUT + 2)
+        self.assertLess(ROUND_SECONDS, timeout)
+        self.assertLess(timeout, 300)

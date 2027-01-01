@@ -16,7 +16,7 @@ Environment=WOTB_HEALTH_OPENAI_KEY_FILE=%d/openai
 Environment=WOTB_HEALTH_GRAFANA_URL=https://monitor.wotbtools.com
 Environment=WOTB_HEALTH_MCP_BINARY=/opt/wotb-health/mcp-grafana
 ExecStart=/usr/bin/python3 -E -s -S -B /opt/wotb-health/investigate.py --state-dir /var/lib/wotb-health/state
-TimeoutStartSec=60
+TimeoutStartSec=250
 TimeoutStopSec=3
 LogNamespace=wotb-health
 LimitCORE=0

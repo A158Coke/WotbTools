@@ -18,6 +18,8 @@ import openai_analysis as ai
 from health_contract import DETECTORS, FIRING, SERVICES, queue_snapshot, version_query
 
 
+COLLECTION_SECONDS = 60
+ROUND_SECONDS = COLLECTION_SECONDS + ai.TIMEOUT + 5
 MAX_ALERTS = 3
 COOLDOWN = 1800
 SEVERITY = {"warning": 1, "critical": 2}
@@ -213,7 +215,7 @@ def enrich(report, directory, deadline):
     key = os.environ.get("WOTB_HEALTH_OPENAI_KEY_FILE")
     if not items or not key:
         return
-    audit = report["model"] = {"name": ai.MODEL, "status": "unavailable"}
+    audit = report["model"] = {"name": ai.MODEL, "effort": ai.effort(items), "status": "unavailable"}
     if deadline - time.monotonic() < ai.TIMEOUT + 2:
         audit["status"] = "round_budget"
         return
@@ -257,13 +259,13 @@ def main():
     parser.add_argument("--window-minutes", type=int, choices=range(1, 31), default=15)
     args = parser.parse_args()
     os.umask(0o077)
-    deadline = time.monotonic() + 60
+    started = time.monotonic()
 
     def expired(_signum, _frame):
         raise TimeoutError("round deadline")
 
     signal.signal(signal.SIGALRM, expired)
-    signal.alarm(60)
+    signal.alarm(COLLECTION_SECONDS)
     try:
         with state_lock(args.state_dir) as locked:
             if not locked:
@@ -272,11 +274,13 @@ def main():
             path = args.state_dir / "active.json"
             state = json.loads(path.read_text()) if path.exists() else {}
             with GrafanaMCP() as bridge:
-                report, current = run_round(bridge, state, datetime.now(timezone.utc), deadline,
-                                            args.window_minutes)
+                report, current = run_round(bridge, state, datetime.now(timezone.utc),
+                                            started + COLLECTION_SECONDS, args.window_minutes)
             if report["status"] != "monitor_unavailable":
                 save_state(path, current)
-                enrich(report, args.state_dir, deadline)
+                # Extend only the optional model phase. The MCP process has already exited.
+                signal.alarm(ai.TIMEOUT + 5)
+                enrich(report, args.state_dir, started + ROUND_SECONDS)
             print(json.dumps(report, ensure_ascii=False))
             return int(report["status"] == "monitor_unavailable")
     except (OSError, ValueError, RuntimeError, TypeError, AttributeError):
